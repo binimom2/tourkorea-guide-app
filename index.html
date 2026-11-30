@@ -6935,6 +6935,8 @@ function _buildLedgerData() {
   // 아직 제출 이력이 없는 가이드도 이월금 설정 등을 위해 목록에 먼저 포함
   // 1회용(프리가이드) 계정은 소속이 아니라 현금 정산 → 수첩에서 뺀다
   const oneTimeIds = new Set(getAccounts().filter(a=>a.oneTime).map(a=>a.id));
+  const accById = {};
+  getAccounts().forEach(a=>{ if (a.role==='guide' && !a.oneTime && (a.name||'').trim()) accById[a.id] = a; });
   getAccounts().filter(a=>a.role==='guide' && !a.oneTime).forEach(a=>{ ensure(a.name, a.name, a.id); });
 
   // 정산완료(settled) 처리된 건만 수첩에 올린다 — 월별 엑셀과 같은 기준.
@@ -6954,8 +6956,10 @@ function _buildLedgerData() {
       });
       return;
     }
-    const k = keyOf(s);
-    const g = ensure(k, s.guideName, s.username);
+    // 이름 칸 오타(예: 정럴웅)로 수첩에서 빠지지 않게 — 제출한 계정이 가이드 계정이면 그 계정 이름으로 올린다
+    const acc = s.username ? accById[s.username] : null;
+    const k = acc ? acc.name.trim() : keyOf(s);
+    const g = ensure(k, acc ? acc.name : s.guideName, s.username);
     g.settleTotal += (s.guideSettle||0);
     g.settlements.push({ settleCode: s.settleCode||'', amount: s.guideSettle||0, date: _settleDateOf(s) });
   });
