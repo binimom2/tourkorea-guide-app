@@ -4379,7 +4379,20 @@ function _balRenderInputs(){
           x.amt = x.amt || {};
           if (cb.checked && String(x.amt[ak] == null ? '' : x.amt[ak]).trim() === '') x.amt[ak] = String(_balAmt(x, ak));
         }));
-        inp.addEventListener('input', () => { _balChange(x => { x.amt = x.amt || {}; x.amt[ak] = inp.value.replace(/[^0-9.\-]/g,''); }); _balRenderInputs(); });
+        inp.addEventListener('input', () => { _balChange(x => {
+          x.amt = x.amt || {};
+          const nv = inp.value.replace(/[^0-9.\-]/g,'');
+          // 은행 칸을 바꾸면: 같은 통화 현금 칸이 체크로 고정된 「총액 − 이전 은행」 값 그대로일 때 함께 줄여 준다(직접 적은 금액은 그대로)
+          if (ak[0] === 't') {
+            const ck = 'c' + ak.slice(1), cv = x.amt[ck];
+            if (cv != null && String(cv).trim() !== '') {
+              const t = (_balTot||{})[ak.slice(1)] || 0;
+              const oldBank = parseFloat(x.amt[ak]) || 0, newBank = parseFloat(nv) || 0;
+              if (Math.abs((parseFloat(cv)||0) - (t - oldBank)) < 0.01) x.amt[ck] = String(Math.round((t - newBank)*100)/100);
+            }
+          }
+          x.amt[ak] = nv;
+        }); _balRenderInputs(); });
         inp.addEventListener('blur', () => setTimeout(_balRenderInputs, 0));   // 쉼표 정리 + 비운 현금 칸은 기본값으로
         td.append(cb, inp);
       });
