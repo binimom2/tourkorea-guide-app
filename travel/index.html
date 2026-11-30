@@ -5363,7 +5363,7 @@ function renderDirections(){
   let secHtml='';
   ['flights','hotels','golfs','guides','vehicles','shows'].forEach(key=>{
     const sec=SEC(key);
-    const opts={cfmOnly:!!CFM_ONLY[key], hideKeys: (key==='hotels'||key==='shows')?['paying']:[]}; // 호텔·쇼 PAYING 숨김
+    const opts={cfmOnly:!!CFM_ONLY[key], hideKeys: (key==='hotels'||key==='shows')?['paying']:(key==='guides'?['remark']:[])}; // 호텔·쇼 PAYING 숨김, 가이드 REMARK 숨김(사장님 1130)
     secHtml+=`<div class="dir-sec"><div class="dir-sec-hd">${escapeHtml(sec.label)}</div>${dirSectionTable(sec,opts)}</div>`;
   });
   // 텍스트 섹션 (딤파짓/출금 금액은 제외)
