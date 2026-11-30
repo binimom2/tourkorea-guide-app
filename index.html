@@ -428,6 +428,7 @@
 
     /* ── 페이지 구분: 옵션 탭부터 2페이지 ── */
     #tab-option { break-before:page; }
+    #opt-info-line { font-size:11px !important; padding:3px 7px !important; margin-bottom:3px !important; border-color:#bbb !important; border-radius:3px !important; }
 
     /* ── 카드 공통 압축 (전체 통일) ── */
     .section-card,.info-card,.summary-card,.advance-card {
@@ -1113,6 +1114,8 @@
   </div>
 
   <div id="tab-option" class="tab-panel">
+    <!-- 기본 인폼 한 줄 (캡처해서 가이드에게 줄 때 어느 건인지 보이도록) -->
+    <div id="opt-info-line" style="font-size:13px;font-weight:700;color:#1a3a4a;padding:6px 10px;margin-bottom:6px;background:#f1f7fa;border:1px solid var(--border);border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">-</div>
     <div class="section-card">
       <!-- 기준환율 입력 (정산서 1번 인센티브와 공유) -->
       <div class="section-header" style="flex-wrap:wrap;gap:6px;">
@@ -2786,7 +2789,7 @@ function switchTab(name) {
   currentTab = name;
   const mini = document.getElementById('miniInfoBar');
   if (mini) mini.style.display = (name !== 'main' && name !== 'summary') ? 'flex' : 'none';
-  if (name === 'summary') updateSummary();
+  if (name === 'summary' || name === 'option') updateSummary();
   if (name === 'balance') renderBalanceTab();
 }
 
@@ -4610,6 +4613,12 @@ function updateSummary(){
   const total=adult+child+tc;
   const paxStr=(adult+child)+'명'+(tc>0?' + '+tc+'TC':'')+' = 총 '+total+'명';
   ['sum-pax','sum-pax-p'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent=paxStr;});
+  // 옵션 탭 맨 위 기본 인폼 한 줄: 출발일 · 가이드 · 정산코드 · 상품 · 인원
+  const oil=document.getElementById('opt-info-line');
+  if(oil){
+    const code=(state.info&&state.info.settleCode&&state.info.settleCode!=='-')?state.info.settleCode:'';
+    oil.textContent=['출발 '+period, '가이드 '+guide, code, product!=='-'?product:'', total?((adult+child)+'명'+(tc>0?'+TC'+tc:'')):''].filter(Boolean).join('  ·  ');
+  }
 
   // 행사비지급금
   const advRaw=(document.getElementById('advancePay').value||'').replace(/,/g,'');
@@ -4679,6 +4688,7 @@ function restorePrintGrid(toRestore) {
 }
 
 function doPrint(cls, title) {
+  try { updateSummary(); } catch(e) {}
   const restoreList = buildPrintGrid();
   document.body.classList.remove('print-guide', 'print-admin');
   document.body.classList.add(cls);
