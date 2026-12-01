@@ -5207,6 +5207,8 @@ function openReservation(id,presetDate,overrideRes,baseRes){
   document.getElementById('r-references').value=workingRes.references||'';
   document.getElementById('r-checks').value=workingRes.checks||'';
   document.getElementById('r-memo').value=workingRes.memo||'';
+  // 왼쪽 글칸 크기는 예약 열 때마다 기본으로 — 모서리 끌어 늘린 크기가 창을 새로고침할 때까지 모든 예약에 남던 것(1201)
+  document.querySelectorAll('.rmodal-side textarea').forEach(t=>{ t.style.height=''; });
 
   renderSubsections();
   // 여는 시점의 기준 스냅샷 — 닫을 때 저장 안 된 변경이 있는지 판단(오탐 방지: 폼 기본값까지 반영 후 기록)
