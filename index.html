@@ -2061,6 +2061,7 @@ async function idleLogout(){
   if(_loggingOut) return;          // 이미 로그아웃 처리 중이면 재실행 금지(안내창 중복 방지)
   _loggingOut=true;
   currentUser=null;                // 1초 검사기가 다시 idleLogout을 못 부르게 즉시 해제
+  currentRole=null; _draftReady=false;   // 새로고침 때 beforeunload 저장이 엉뚱한 키로 가지 않게
   try{ await sb.auth.signOut({ scope: 'local' }); }catch(e){}
   try{ localStorage.removeItem(SESSION_KEY); localStorage.removeItem(IDLE_KEY); }catch(e){}
   alert('1시간 동안 사용이 없어 자동으로 로그아웃되었습니다.\n다시 로그인해 주세요.\n\n(Signed out after 1 hour of inactivity. Please sign in again.)');
@@ -2425,15 +2426,30 @@ function _completeLogin() {
   // 비동기 데이터 로드
   const userDataKey = 'guide_data_' + currentUser.username;
   const _loginSeq = ++_loginLoadSeq;  // 리셋이 일어나면 이 번호는 무효화됨
+  /* 작성본을 다 불러오기 전엔 저장 금지(1201, 261127-06 프리가이드 작성본 유실).
+     불러오는 사이 화면은 빈 양식인데, 그때 앱 전환(visibilitychange)·새로고침(beforeunload)·입력이
+     saveData를 불러 빈 양식이 서버 작성본을 덮었다. 느린 날엔 이 틈이 수십 초~수 분이다. */
+  _draftReady = false;
+  _showDraftLoading(currentRole !== 'admin');
   // 어드민은 빈 화면으로 시작 — Supabase 개인 데이터 로드 없이 제출현황만 로드
-  const supabaseLoad = (currentRole === 'admin') ? Promise.resolve(null) : loadFromSupabase(userDataKey);
+  const supabaseLoad = (currentRole === 'admin') ? Promise.resolve({ ok: true, data: null }) : _loadDraftStrict(userDataKey);
   _gVersionSync();   // 내 버전을 서버에 알림(최신이면) — 구버전 탭 저장차단의 기준
   Promise.all([
     supabaseLoad,
     loadAppSettings(),
     loadSubmissions(),
-  ]).then(([sbData])=>{
+  ]).then(([sbRes])=>{
     if (_loginSeq !== _loginLoadSeq) return;  // 리셋으로 무효화된 로드 → 무시
+    try {
+    if (!sbRes || !sbRes.ok) {
+      // 서버 작성본을 못 읽었다 — 빈 양식으로 시작해 저장하면 서버 작성본이 지워지므로 저장을 막은 채 안내
+      _showDraftLoading(false);
+      alert('⚠ 서버에서 작성 중인 자료를 불러오지 못했습니다.\n지금 입력하면 저장되지 않습니다.\n\n새로고침 후 다시 로그인해 주세요.');
+      return;
+    }
+    let sbData = sbRes.data;
+    // 로그인 때마다 서버 작성본을 백업(돌려 쓰는 계정이 버리는 작성본 포함) — 유실 시 되살릴 근거
+    if (currentRole !== 'admin' && sbData) { try { pushGuideBackup(userDataKey, sbData); } catch(e) {} }
     // 1회용(돌려 쓰는 프리가이드) 계정: 앞사람이 제출하고 잠긴 작성본이면 버리고 빈 양식으로 시작
     if (currentUser && currentUser.oneTime && sbData && sbData.state && sbData.state.info && sbData.state.info.submitLocked) {
       sbData = null; localStorage.removeItem(LS_KEY_USER());
@@ -2461,10 +2477,12 @@ function _completeLogin() {
     // 로딩이 느린 사이 이미 제출건을 열람 중이면 화면을 건드리지 않는다.
     // 예전엔 여기서 initData()가 열람 화면을 빈 양식으로 바꿔 놓아(배너는 그대로),
     // [수정저장]을 누르면 빈 양식이 그 정산서를 덮었다(261026-01, 1030).
-    if (window._viewingSubId || window._viewOpening) return;
+    if (window._viewingSubId || window._viewOpening) { _draftReady = true; _showDraftLoading(false); return; }
     // 어드민은 항상 빈 화면
     if (currentRole === 'admin') { initData(); }
     else { const restored = loadData(); if (!restored) { initData(); } }
+    _draftReady = true;   // 여기부터 화면 = 내 작성본 → 저장 허용
+    _showDraftLoading(false);
     // appSettings 로드 후 항상 재렌더링 (구분 드롭다운 정확히 반영)
     renderAll(); calcPaxTotal(); syncRate2FromBase();
     rebuildTabBar(); switchTab('main');
@@ -2496,7 +2514,37 @@ function _completeLogin() {
     if (_sb) _sb.style.display = (currentRole==='guide'||currentRole==='admin'||currentRole==='op') ? '' : 'none';
     // 가이드: 어드민 수정사항 확인
     if (currentRole === 'guide') checkAdminEdits();
+    } catch(e) {
+      _showDraftLoading(false);
+      if (!_draftReady) alert('⚠ 자료를 불러오는 중 오류가 났습니다. 지금 입력하면 저장되지 않습니다.\n새로고침해 주세요.');
+    }
   });
+}
+
+/* 작성본 불러오기 — 「행 없음」(새 사용자, ok)과 「읽기 실패」(!ok)를 구분한다.
+   loadFromSupabase는 둘 다 null이라, 실패를 빈 작성본으로 알고 덮어쓸 수 있었다. */
+async function _loadDraftStrict(key) {
+  try {
+    await _ensureFreshToken();
+    // 로그인 토큰이 없으면 권한 때문에 「0행」으로 보인다 → 빈 작성본으로 오인하지 않게 실패 처리
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return { ok: false };
+    const { data, error } = await sb.from('guide_data').select('data').eq('data_key', key).maybeSingle();
+    if (error) return { ok: false };
+    return { ok: true, data: data ? data.data : null };
+  } catch(e) { return { ok: false }; }
+}
+let _draftReady = false;
+function _showDraftLoading(on) {
+  let el = document.getElementById('_draftLoading');
+  if (!on) { if (el) el.remove(); return; }
+  if (el) return;
+  el = document.createElement('div');
+  el.id = '_draftLoading';
+  el.style.cssText = 'position:fixed;inset:0;z-index:9990;background:rgba(255,255,255,.82);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#1e3a5f;text-align:center;line-height:1.6;';
+  el.innerHTML = '⏳ 작성 중인 자료를 불러오는 중입니다…<br><span style="font-size:12px;font-weight:600;color:#64748b;">잠시만 기다려 주세요 (Loading your saved data…)</span>'
+    + '<br><button onclick="location.reload()" style="margin-top:14px;padding:6px 14px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:12px;cursor:pointer;">오래 걸리면 새로고침</button>';
+  document.body.appendChild(el);
 }
 
 // 계정의 내부 id(username)는 계정을 재생성하면 바뀔 수 있어 예전 제출건과 어긋날 수 있음(_buildLedgerData 참고).
@@ -4742,6 +4790,7 @@ function printAdmin() { doPrint('print-admin', '회 사 정 산 서'); }
 function confirmReset(){
   if(!confirm('새 보고서를 작성하시겠습니까?'))return;
   _loginLoadSeq++;  // 진행 중인 비동기 Supabase 로드 무효화
+  _draftReady = true; _showDraftLoading(false);   // 새 보고서 = 빈 양식이 곧 내 작성본(저장 허용)
 
   // ① 모든 저장 필드 초기화 (옵션 환율 포함)
   SAVE_FIELD_IDS.forEach(id=>{
@@ -4934,7 +4983,7 @@ async function pushGuideDailyBackup(key, serverVal){
 /* ── 버전 게이트: 오래 열어둔 구버전 탭이 최신 데이터를 통째로 덮어쓰는 것을 원천 차단 ──
    배포할 때마다 G_APP_VERSION을 올린다. 최신 탭이 서버에 자기 버전을 기록하고,
    그보다 낮은 탭은 저장 직전에 막혀 새로고침을 강제받는다. 유실의 근본 원인 차단. */
-const G_APP_VERSION = 18;   // 배포마다 +1 (구버전 탭 저장차단). v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
+const G_APP_VERSION = 19;   // 배포마다 +1 (구버전 탭 저장차단). v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
 const G_VERSION_KEY = 'guide_app_version';
 async function _gVersionSync(){
   try{
@@ -4984,7 +5033,8 @@ function manuallySave() {
 }
 
 function saveData() {
-  if (!currentRole) return;
+  if (!currentRole || !currentUser) return;
+  if (!_draftReady) return;   // 작성본을 다 불러오기 전(화면=빈 양식)엔 저장하지 않는다 — 서버 작성본 덮어쓰기 방지
   try {
     const INFO_IDS = ['guideName','agencyName','localGuide','tourStart','tourNights',
                       'paxAdult','paxChild','paxTC','advancePay',
@@ -5013,6 +5063,8 @@ function saveData() {
     if (currentUser && currentUser.oneTime) data.ownerSince = currentUser.oneTimeSince || '';   // 돌려 쓰는 계정 — 어느 사용 차례의 작성본인지
     const k = LS_KEY_USER();
     localStorage.setItem(k, JSON.stringify(data));
+    // 제출건 열람 중엔 화면 = 그 제출건이다 — 내 작성본(서버)에 올리면 작성본이 제출건 사본으로 바뀐다
+    if (window._viewingSubId || window._viewOpening) return;
     syncToSupabase(k, data);
   } catch(e) {}
 }
