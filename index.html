@@ -6797,13 +6797,15 @@ function _sharesOf(s) {
     .filter(x => x.name);
   return out.length >= 2 ? out : null;
 }
-// 균등분배(N분의 1). 안 떨어지는 나머지는 첫 사람(작성자)이 받아 총합이 1밧도 어긋나지 않게 한다.
+// 균등분배(N분의 1). 안 떨어지면 모두 1밧 올림해서 똑같이 받는다(사장님 2026-12-02) — 합계가 정산금보다 몇 밧 많을 수 있다.
 function _splitEqual(total, n) {
   if (n <= 0) return [];
-  const base = Math.trunc(total / n);
-  const arr = new Array(n).fill(base);
-  arr[0] = total - base * (n - 1);
-  return arr;
+  return new Array(n).fill(Math.ceil(total / n));
+}
+// 합계가 정산금과 같거나, 올림 균등분배 그대로일 때만 저장을 허용한다.
+function _shareSumOk(list, total) {
+  const eq = _splitEqual(total, list.length);
+  return list.reduce((a,r)=>a+(r.amount||0),0) === total || list.every((r,i)=>(r.amount||0) === eq[i]);
 }
 function _guideAccNames() {
   return getAccounts().filter(a=>a.role==='guide').map(a=>(a.name||'').trim()).filter(Boolean);
@@ -6903,11 +6905,11 @@ function _renderShareEditor() {
   // 합계만 맞으면 통과시키면, 이름을 안 적었거나 금액 0인 사람이 조용히 빠진 채 저장된다.
   const blank = st.list.some(r=>!(r.name||'').trim());
   const zero  = st.list.some(r=>!r.amount);
-  const diffLine = diff !== 0
+  const diffLine = !_shareSumOk(st.list, st.total)
     ? `<div style="font-size:12px;color:#c0392b;font-weight:700;">⚠ 배분 합계 ฿${fmtNum(sum)} · 차액 ฿${fmtNum(diff)} — 맞아야 저장됩니다</div>`
     : (blank || zero)
       ? `<div style="font-size:12px;color:#b45309;font-weight:700;">⚠ ${blank?'이름이 빈 칸이':'금액이 0인 가이드가'} 있습니다 — [÷ 균등분배]를 누르거나 직접 채워 주세요</div>`
-      : `<div style="font-size:12px;color:#1a8a60;font-weight:700;">✓ 배분 합계 ฿${fmtNum(sum)} — 가이드정산금과 일치</div>`;
+      : `<div style="font-size:12px;color:#1a8a60;font-weight:700;">✓ 배분 합계 ฿${fmtNum(sum)} — ${diff===0 ? '가이드정산금과 일치' : `올림 +฿${fmtNum(-diff)}`}</div>`;
 
   document.getElementById('shareBody').innerHTML = `
     <div style="background:#f1f5f9;border-radius:8px;padding:10px;margin-bottom:10px;">
@@ -6953,7 +6955,7 @@ async function saveShares() {
   const names = list.map(r=>r.name);
   if (new Set(names).size !== names.length) { alert('같은 가이드 이름이 두 번 들어 있습니다.'); return; }
   const sum = list.reduce((a,r)=>a+r.amount,0);
-  if (sum !== st.total) {
+  if (!_shareSumOk(list, st.total)) {
     alert(`배분 합계 ฿${fmtNum(sum)} 가 가이드정산금 ฿${fmtNum(st.total)} 와 다릅니다.\n차액 ฿${fmtNum(st.total-sum)}\n\n[÷ 균등분배]를 누르거나 금액을 맞춘 뒤 저장해 주세요.`);
     return;
   }
