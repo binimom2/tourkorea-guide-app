@@ -6825,7 +6825,10 @@ async function openShareModal(id) {
   const cur = _sharesOf(s);
   const list = cur ? cur.map(x=>({...x}))
                    : [{ name:(s.guideName||'').trim(), username:s.username||'', amount: total }];
-  window._shareEdit = { id, total, code:s.settleCode||'', hadShares: !!cur, list };
+  // 이미 저장된 배분이 균등이 아니면 손으로 정한 금액이므로 자동으로 덮지 않는다
+  const _eq = _splitEqual(total, list.length);
+  const manual = !!cur && list.some((r,i)=>Math.round(r.amount||0) !== _eq[i]);
+  window._shareEdit = { id, total, code:s.settleCode||'', hadShares: !!cur, list, manual };
   const dl = document.getElementById('shr-guide-list');
   if (dl) dl.innerHTML = _guideAccNames().map(n=>`<option value="${n.replace(/"/g,'&quot;')}">`).join('');
   renderShareEditor();
@@ -6842,22 +6845,38 @@ function _shareReadInputs() {
     const n = document.getElementById('shr-name-'+i);
     const a = document.getElementById('shr-amt-'+i);
     if (n) { const v=(n.value||'').trim(); if (v !== r.name) { r.name = v; r.username = _usernameOfGuide(v); } }
-    if (a) r.amount = Math.round(parseFloat((a.value||'').replace(/[^0-9.\-]/g,'')) || 0);
+    if (a) {
+      const v = Math.round(parseFloat((a.value||'').replace(/[^0-9.\-]/g,'')) || 0);
+      if (v !== r.amount) { r.amount = v; st.manual = true; }   // 금액을 손으로 고쳤으면 자동 균등분배를 멈춘다
+    }
   });
 }
-function shareAddRow()  { _shareReadInputs(); window._shareEdit.list.push({name:'',username:'',amount:0}); renderShareEditor(); }
-function shareDelRow(i) { _shareReadInputs(); window._shareEdit.list.splice(i,1); renderShareEditor(); }
-function shareRecalc()  { _shareReadInputs(); renderShareEditor(); }
+// 가이드를 추가·삭제하면 자동으로 N분의 1. 손으로 고친 금액(manual)은 덮지 않는다.
+function _shareAutoSplit() {
+  const st = window._shareEdit; if (!st || st.manual || !st.list.length) return;
+  const amts = _splitEqual(st.total, st.list.length);
+  st.list.forEach((r,i)=>{ r.amount = amts[i]; });
+}
+function shareAddRow()  { _shareReadInputs(); window._shareEdit.list.push({name:'',username:'',amount:0}); _shareAutoSplit(); renderShareEditor(); }
+function shareDelRow(i) { _shareReadInputs(); window._shareEdit.list.splice(i,1); _shareAutoSplit(); renderShareEditor(); }
+// 다시 그리는 도중 입력칸이 사라지며 뜨는 change 가 옛 금액을 되읽지 않게 막는다
+function shareRecalc()  { if (window._shareRendering) return; _shareReadInputs(); renderShareEditor(); }
 function shareSplitEqual() {
   _shareReadInputs();
   const st = window._shareEdit; if (!st || !st.list.length) return;
-  const amts = _splitEqual(st.total, st.list.length);
-  st.list.forEach((r,i)=>{ r.amount = amts[i]; });
+  st.manual = false;
+  _shareAutoSplit();
   renderShareEditor();
 }
 
 function renderShareEditor() {
+  window._shareRendering = true;
+  try { _renderShareEditor(); } finally { window._shareRendering = false; }
+}
+function _renderShareEditor() {
   const st = window._shareEdit; if (!st) return;
+  // 이름·금액을 적자마자 단추를 누르면 change 로 창이 다시 그려져 첫 클릭이 사라졌다 → 단추를 눌러도 입력칸 포커스를 유지(값은 단추 쪽에서 읽는다)
+  document.getElementById('shareBody').onmousedown = e => { if (e.target.closest('button')) e.preventDefault(); };
   const accNames = _guideAccNames();
   const sum  = st.list.reduce((a,r)=>a+(r.amount||0),0);
   const diff = st.total - sum;
