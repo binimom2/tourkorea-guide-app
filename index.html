@@ -1780,6 +1780,7 @@
         <span>가이드명 <b id="bal-guide">-</b></span>
         <span>행사기간 <b id="bal-period">-</b></span>
         <span>정산코드 <b id="bal-code">-</b></span>
+        <span>제출일자 <b id="bal-submit">-</b></span>
         <label>작성일자 <input type="date" id="bal-date"></label>
       </div>
       <table class="bal-tbl">
@@ -4358,6 +4359,12 @@ var balanceDB = {};                        // var: 스크립트 앞부분 초기
 var _balTot = {KRW:0, USD:0, THB:0};
 var _balTimers = {};
 function _balToday(){ const d=new Date(),p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; }
+// 제출 시각(서버엔 UTC로 저장)을 이 기기 시간으로 — 'YYYY-MM-DD' 또는 'YYYY-MM-DD HH:MM'
+function _submitLocal(s, withTime){
+  const d = new Date((s && s.submittedAt) || ''); if (isNaN(d)) return '';
+  const p = n => String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}` + (withTime ? ` ${p(d.getHours())}:${p(d.getMinutes())}` : '');
+}
 function _balPeriod(){
   const s=(document.getElementById('tourStart')||{}).value||'';
   const nights=(document.getElementById('tourNights')||{}).value||'';
@@ -4449,6 +4456,7 @@ function _balRenderInputs(){
   st('bal-guide', (document.getElementById('guideName')||{}).value || '-');
   st('bal-period', _balPeriod());
   st('bal-code', (state.info && state.info.settleCode) || '-');
+  st('bal-submit', (window._viewingSubId && _submitLocal((submissionsDB||[]).find(x => x.id === window._viewingSubId))) || '-');
   const di = document.getElementById('bal-date');
   if (di) {
     if (!di.dataset.wired) { di.dataset.wired='1'; di.addEventListener('change', () => _balChange(x => { x.date = di.value; })); }
@@ -4532,7 +4540,7 @@ async function renderBalanceTab(){
     .sort((a,b) => (b.settleCode||'').localeCompare(a.settleCode||'', undefined, {numeric:true}));
   if (!list.length) { box.innerHTML = '<div style="padding:8px;color:#888;">미정산 제출건이 없습니다.</div>'; return; }
   const sym = {KRW:'₩', USD:'$', THB:'฿'};
-  box.innerHTML = `<table class="dl-tbl"><tr><th>정산코드</th><th>가이드명</th><th>행사기간</th><th>입금 체크</th><th>작성일자</th></tr>` +
+  box.innerHTML = `<table class="dl-tbl"><tr><th>정산코드</th><th>가이드명</th><th>행사기간</th><th>제출일자</th><th>입금 체크</th><th>작성일자</th></tr>` +
     list.map(s => {
       const inf = (s.fullData && s.fullData.info) || {};
       const period = inf.tourStart ? (inf.tourStart + (inf.tourNights ? ' · '+inf.tourNights+'박' : '')) : '-';
@@ -4540,7 +4548,7 @@ async function renderBalanceTab(){
       const lbl = {cKRW:'현금₩', cUSD:'현금$', cTHB:'현금฿', tKRW:'은행₩', tTHB:'은행฿'};
       const chk = b.ck ? Object.keys(lbl).filter(k => b.ck[k]).map(k => lbl[k]).join(' ')
                        : ['KRW','USD','THB'].filter(k => (b.c||{})[k]).map(k => sym[k]).join(' ');
-      return `<tr class="bl-row" onclick="openSubData('${esc(s.id)}','balance')"><td>${esc(s.settleCode)}</td><td>${esc(s.guideName)}</td><td>${esc(period)}</td><td style="text-align:center;">${chk ? '☑ '+chk : ''}</td><td style="text-align:center;">${esc(b.date||'')}</td></tr>`;
+      return `<tr class="bl-row" onclick="openSubData('${esc(s.id)}','balance')"><td>${esc(s.settleCode)}</td><td>${esc(s.guideName)}</td><td>${esc(period)}</td><td style="text-align:center;">${_submitLocal(s)}</td><td style="text-align:center;">${chk? '☑ '+chk : ''}</td><td style="text-align:center;">${esc(b.date||'')}</td></tr>`;
     }).join('') + '</table>';
 }
 function balBackToList(){
@@ -4585,7 +4593,7 @@ function printBalance(){
     tr.bal-amt td{font-weight:700;}
   </style></head><body><div class="half">
     <h2>⚖ 발란스</h2>
-    <div class="info"><span>가이드명 <b>${g}</b></span><span>행사기간 <b>${p}</b></span><span>정산코드 <b>${code}</b></span><span>작성일자 <b>${dt||'-'}</b></span></div>
+    <div class="info"><span>가이드명 <b>${g}</b></span><span>행사기간 <b>${p}</b></span><span>정산코드 <b>${code}</b></span><span>제출일자 <b>${esc(document.getElementById('bal-submit').textContent)}</b></span><span>작성일자 <b>${dt||'-'}</b></span></div>
     ${tbl.outerHTML}
   </div><script>window.onload=function(){window.print();setTimeout(function(){window.close();},300);};<\/script></body></html>`);
   w.document.close();
@@ -6522,7 +6530,7 @@ function renderSubmissions() {
                     ? (s.sentToGuide ? '<span class="sub-badge settled">최종본</span>' : '<span class="sub-badge" style="background:#e5e7eb;color:#555;">⏳ 정산 진행중</span>')
                     : `<span class="sub-badge ${s.status==='new'?'new':'seen'}">${s.status==='new'?'NEW':'확인'}</span>${s.adminEdited?' <span class="sub-badge" style="background:#fef3c7;color:#92400e;">✏ 수정본</span>':''}${s.settled?' <span class="sub-badge settled">정산완료</span>':''}${s.sentToGuide?' <span class="sub-badge" style="background:#ede9fe;color:#5b21b6;">📨 전송됨</span>':''}${_sharesOf(s)?' <span class="sub-badge" style="background:#e0f2fe;color:#075985;">👥 '+s.guideShares.length+'인 배분</span>':''}`}</div>
                 <div class="sc-meta">${s.guideName} · ${s.productName||'-'} · 쇼핑 ${s.shopCount}회 · ${s.paxTotal}명</div>
-                <div class="sc-meta">제출: ${(s.submittedAt||'').slice(0,16).replace('T',' ')}</div>
+                <div class="sc-meta">제출: ${_submitLocal(s, true)}</div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;flex:1 1 auto;min-width:0;margin-left:8px;">
                 ${(currentRole==='guide' && !s.sentToGuide)
