@@ -4404,6 +4404,27 @@ function _balChange(fn){
   clearTimeout(_balTimers[id]);
   _balTimers[id] = setTimeout(() => _balSaveNow(id), 600);
 }
+// 정산완료를 누른 날을 작성일자로 — 비어 있을 때만. 서버 최신본에서 그 한 건만 바꾼다. 실패하면 false(정산완료 자체는 그대로).
+async function _balFillDateOnSettle(s){
+  const id = s.id;
+  if (_balTimers[id]) return true;             // 저장 대기 중인 입력이 있으면 그때 날짜도 이미 들어가 있다
+  let srv;
+  try { srv = await _loadBalRaw(); } catch(e) { return false; }
+  if (_balTimers[id] || (srv[id] && srv[id].date)) return true;
+  const info = (s.fullData && s.fullData.info) || {};
+  const e = Object.assign({}, srv[id]);
+  e.date = _balToday();
+  if (!e.guideName)  e.guideName  = s.guideName || '';
+  if (!e.settleCode) e.settleCode = s.settleCode || '';
+  if (!e.period && info.tourStart) e.period = info.tourStart + (info.tourNights ? ' · ' + info.tourNights + '박' : '');
+  e.at = new Date().toISOString();
+  try { await pushGuideDailyBackup(BAL_KEY, srv); } catch(err) {}
+  srv[id] = e;
+  if (!await syncToSupabase(BAL_KEY, srv)) return false;
+  if (!_balTimers[id]) balanceDB[id] = e;
+  if (window._viewingSubId === id) { try { _balRenderInputs(); } catch(err) {} }
+  return true;
+}
 // 체크·입금방법·메모 칸은 처음 한 번만 만들고, 값은 지금 열린 정산서의 저장값으로 맞춘다.
 // 현금·은행 칸 금액: 직접 적은 값이 있으면 그 값, 없으면 현금 칸은 「총 받을 금액 − 은행 금액」을 기본으로 보여준다.
 function _balAmt(v, ak){
@@ -6696,6 +6717,12 @@ async function deleteSubData(id) {
 // 최종 정산(정산 종료)은 어드민만 한다 — 매니저는 가이드 입력 대행·수정까지만.
 // 정산완료는 "정산수첩·월별엑셀 집계 기준"일 뿐, 가이드에게 보내지는 않는다.
 // 회사정산 부분을 여러 번 고칠 수 있어서, 가이드 전송은 [📨 가이드 전송] 버튼으로만 한다.
+// 저장 실패 시 제출건을 원본 그대로 되돌린다. 덮어쓰기만 하면 새로 생긴 항목(처음 완료한 건의 settled 등)이 남는다.
+function _restoreSub(s, beforeJson) {
+  const b = JSON.parse(beforeJson);
+  Object.keys(s).forEach(k => { if (!(k in b)) delete s[k]; });
+  Object.assign(s, b);
+}
 async function toggleSubSettled(id) {
   if (currentRole !== 'admin') return;
   // 이 정산서를 열어 놓고 고치던 중이면 [완료]를 눌러도 화면의 입력값은 저장되지 않는다.
@@ -6727,12 +6754,16 @@ async function toggleSubSettled(id) {
     s.sentToGuide = false;
   }
   if (!await saveSubmissions()) {
-    Object.assign(s, JSON.parse(_before));   // 서버에 못 넣었으면 화면 표시도 되돌린다(완료된 척 방지)
+    _restoreSub(s, _before);   // 서버에 못 넣었으면 화면 표시도 되돌린다(완료된 척 방지)
     renderSubmissions();
     alert('❌ 서버에 저장하지 못했습니다. 정산완료 처리가 되지 않았습니다.\n인터넷/로그인 상태를 확인한 뒤 다시 눌러 주세요.');
     return;
   }
   renderSubmissions();
+  if (willSettle && !await _balFillDateOnSettle(s)) {
+    showToast('✅ 정산완료 — 가이드에게 전송되었습니다.\n⚠ 발란스 작성일자는 넣지 못했습니다. 발란스에서 직접 적어 주세요.', true);
+    return;
+  }
   showToast(s.settled ? '✅ 정산완료 — 가이드에게 최종본이 전송되었습니다.' : '↩ 정산완료·전송이 함께 취소되었습니다.');
 }
 
@@ -6753,7 +6784,7 @@ async function sendSubToGuide(id) {
   s.sentAt = new Date().toISOString();
   s.finalSeen = false;   // 가이드 로그인 시 알림이 한 번 뜨도록
   if (!await saveSubmissions()) {
-    Object.assign(s, JSON.parse(_before));
+    _restoreSub(s, _before);
     renderSubmissions();
     alert('❌ 서버에 저장하지 못했습니다. 전송되지 않았습니다.\n인터넷/로그인 상태를 확인한 뒤 다시 눌러 주세요.');
     return;
