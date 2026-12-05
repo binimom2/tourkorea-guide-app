@@ -1613,8 +1613,9 @@ function countryOfRegion(r){
      && all.some(c => c.n === "베트남")) return "베트남";
   return (hit || all[0]).n;
 }
+/* 사이트를 열 때는 늘 첫 나라(태국) — 전에 고른 나라를 기억해 베트남으로 열리던 것 막음(사장님 2026-12-05) */
 let curCountry = "";
-try{ curCountry = localStorage.getItem("tk-country") || ""; }catch(e){}
+try{ localStorage.removeItem("tk-country"); }catch(e){}
 function country(){
   if(!countries().some(c => c.n === curCountry)) curCountry = countries()[0].n;
   return curCountry;
@@ -1628,7 +1629,6 @@ function heroNow(){
 /* 나라를 바꾼다 — 화면 전체를 그 나라 것으로 다시 그린다. r 을 주면 그 지역 목록으로 바로 들어간다 */
 function setCountry(n, r, stay){
   curCountry = n;
-  try{ localStorage.setItem("tk-country", n); }catch(e){}
   curRegs = {};
   if(r) catList().forEach(c => { if(itemsOf(c.k).some(x => x.r === r)) curRegs[c.k] = r; });
   if(r && !Object.keys(curRegs).length && catList().length) CTY_NOTE = r + " 상품은 준비 중입니다.";
