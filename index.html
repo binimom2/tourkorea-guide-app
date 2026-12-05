@@ -1959,7 +1959,12 @@
       <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
         <button onclick="shiftDailyLedger(-1)" style="border:1px solid var(--border);background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;">◀</button>
         <input type="date" id="dlDate" onchange="runDailyLedger()" style="border:1px solid var(--border);border-radius:6px;padding:5px;font-size:13px;">
+        <span>~</span>
+        <input type="date" id="dlTo" onchange="runDailyLedger()" style="border:1px solid var(--border);border-radius:6px;padding:5px;font-size:13px;">
         <button onclick="shiftDailyLedger(1)" style="border:1px solid var(--border);background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;">▶</button>
+        <button onclick="setDailyLedgerRange('today')" style="border:1px solid var(--border);background:#fff;border-radius:6px;padding:5px 9px;cursor:pointer;font-size:12px;">오늘</button>
+        <button onclick="setDailyLedgerRange('month')" style="border:1px solid var(--border);background:#fff;border-radius:6px;padding:5px 9px;cursor:pointer;font-size:12px;">이번 달</button>
+        <button onclick="setDailyLedgerRange('prev')" style="border:1px solid var(--border);background:#fff;border-radius:6px;padding:5px 9px;cursor:pointer;font-size:12px;">지난 달</button>
         <button onclick="printDailyLedger()" style="margin-left:auto;background:#1a6b8a;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;">🖨 출력</button>
       </div>
       <div id="dlResult"></div>
@@ -1970,7 +1975,7 @@
   .dl-tbl{border-collapse:collapse;font-size:13px;}
   .dl-tbl th,.dl-tbl td{border:1px solid var(--border);padding:5px 9px;white-space:nowrap;text-align:right;}
   .dl-tbl th{background:#f8fafc;text-align:center;}
-  .dl-tbl td:nth-child(-n+3){text-align:left;}
+  .dl-tbl td:nth-child(-n+4){text-align:left;}
   .dl-tbl td.dl-memo{text-align:left;white-space:normal;min-width:120px;}
   .dl-tbl tr.dl-sum td{font-weight:800;background:#e8f9f0;color:#1A8A60;}
   .dl-tbl tr.bl-row{cursor:pointer;}
@@ -4671,27 +4676,50 @@ async function printBalanceBatch(){
 // 📒 일계표 — 작성일자별로 그날 받은 돈(현금₩·송금₩·$·현금฿·송금฿) 합계
 async function openDailyLedger(){
   if (currentRole !== 'admin') return;
-  const di = document.getElementById('dlDate');
+  const di = document.getElementById('dlDate'), dt = document.getElementById('dlTo');
   if (!di.value) di.value = _balToday();
+  if (!dt.value) dt.value = di.value;
   document.getElementById('dailyLedgerModal').style.display = 'flex';
   document.getElementById('dlResult').innerHTML = '<div style="padding:10px;color:#888;">불러오는 중...</div>';
   if (!await loadBalanceDB()) { document.getElementById('dlResult').innerHTML = '<div style="padding:10px;color:#c0392b;">서버에서 불러오지 못했습니다. 다시 열어 주세요.</div>'; return; }
   runDailyLedger();
 }
 function closeDailyLedger(){ document.getElementById('dailyLedgerModal').style.display = 'none'; }
+function _dlYmd(d){ const p = x => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; }
+// 기간: 시작~끝 (끝이 비었거나 앞서면 맞춰 준다)
+function _dlRange(){
+  const di = document.getElementById('dlDate'), dt = document.getElementById('dlTo');
+  let a = di.value || _balToday(), b = dt.value || a;
+  if (b < a) { const x = a; a = b; b = x; }
+  di.value = a; dt.value = b;
+  return [a, b];
+}
+// ◀▶ = 같은 길이만큼 앞뒤로 (하루면 하루씩)
 function shiftDailyLedger(n){
-  const di = document.getElementById('dlDate');
-  const d = new Date((di.value || _balToday()) + 'T00:00:00'); d.setDate(d.getDate()+n);
-  const p = x => String(x).padStart(2,'0');
-  di.value = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+  const [a, b] = _dlRange();
+  const A = new Date(a + 'T00:00:00'), B = new Date(b + 'T00:00:00');
+  const len = Math.round((B - A) / 86400000) + 1;
+  A.setDate(A.getDate() + n*len); B.setDate(B.getDate() + n*len);
+  document.getElementById('dlDate').value = _dlYmd(A);
+  document.getElementById('dlTo').value = _dlYmd(B);
   runDailyLedger();
 }
-function _dailyLedgerRows(day){
+function setDailyLedgerRange(kind){
+  const t = new Date(); let a, b;
+  if (kind === 'month') { a = new Date(t.getFullYear(), t.getMonth(), 1); b = new Date(t.getFullYear(), t.getMonth()+1, 0); }
+  else if (kind === 'prev') { a = new Date(t.getFullYear(), t.getMonth()-1, 1); b = new Date(t.getFullYear(), t.getMonth(), 0); }
+  else { a = b = t; }
+  document.getElementById('dlDate').value = _dlYmd(a);
+  document.getElementById('dlTo').value = _dlYmd(b);
+  runDailyLedger();
+}
+function _dailyLedgerRows(from, to){
+  if (to == null) to = from;
   const rows = [];
   Object.keys(balanceDB||{}).forEach(id => {
-    const e = balanceDB[id]; if (!e || e.date !== day) return;
+    const e = balanceDB[id]; if (!e || !e.date || e.date < from || e.date > to) return;
     const c = e.c || {}, how = e.how || {}, t = e.tot || {};
-    const r = { e, kc:0, kt:0, usd:0, tc:0, tt:0 };
+    const r = { id, e, kc:0, kt:0, usd:0, tc:0, tt:0 };
     if (e.ck && typeof e.ck === 'object') {
       // 현금·은행 입출금 칸 중 「체크된 칸」의 금액만
       const a = k => e.ck[k] ? _balAmtOf(e.amt || {}, k, e.tot) : 0;
@@ -4708,28 +4736,38 @@ function _dailyLedgerRows(day){
     }
     if (r.kc || r.kt || r.usd || r.tc || r.tt) rows.push(r);
   });
-  rows.sort((a,b) => (a.e.settleCode||'').localeCompare(b.e.settleCode||'', undefined, {numeric:true}));
+  rows.sort((a,b) => (a.e.date||'').localeCompare(b.e.date||'') || (a.e.settleCode||'').localeCompare(b.e.settleCode||'', undefined, {numeric:true}));
   return rows;
 }
+function _dlLabel(){ const [a, b] = _dlRange(); return a === b ? a : `${a} ~ ${b}`; }
 function runDailyLedger(){
-  const day = document.getElementById('dlDate').value || _balToday();
-  const rows = _dailyLedgerRows(day);
+  const [from, to] = _dlRange();
+  const rows = _dailyLedgerRows(from, to);
   const esc = s => String(s==null?'':s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
   const nf = v => v ? fmtNum(Math.round(v*100)/100) : '';
   const sum = {kc:0,kt:0,usd:0,tc:0,tt:0};
   const body = rows.map(r => {
     Object.keys(sum).forEach(k => sum[k] += r[k]);
-    const memo = (r.e.m && r.e.m.tot) || '';
-    return `<tr><td>${esc(r.e.guideName)}</td><td>${esc(r.e.settleCode)}</td><td>${esc(r.e.period)}</td><td>${nf(r.kc)}</td><td>${nf(r.kt)}</td><td>${nf(r.usd)}</td><td>${nf(r.tc)}</td><td>${nf(r.tt)}</td><td class="dl-memo">${esc(memo)}</td></tr>`;
+    // 비고: 발란스 줄마다 적은 메모를 모아서
+    const m = r.e.m || {};
+    const memo = ['tot','cash','xfer'].concat(Object.keys(m).filter(k => !['tot','cash','xfer'].includes(k))).map(k => m[k]).filter(x => x && String(x).trim()).join(' / ');
+    return `<tr class="bl-row" title="눌러서 이 정산서의 발란스 열기" onclick="dlOpenBalance('${esc(r.id)}')"><td>${esc(r.e.date)}</td><td>${esc(r.e.guideName)}</td><td>${esc(r.e.settleCode)}</td><td>${esc(r.e.period)}</td><td>${nf(r.kc)}</td><td>${nf(r.kt)}</td><td>${nf(r.usd)}</td><td>${nf(r.tc)}</td><td>${nf(r.tt)}</td><td class="dl-memo">${esc(memo)}</td></tr>`;
   }).join('');
   document.getElementById('dlResult').innerHTML = rows.length ? `<table class="dl-tbl">
-    <tr><th>가이드명</th><th>정산코드</th><th>행사기간</th><th>현금 ₩</th><th>은행 ₩</th><th>$</th><th>현금 ฿</th><th>은행 ฿</th><th>비고</th></tr>
+    <tr><th>작성일자</th><th>가이드명</th><th>정산코드</th><th>행사기간</th><th>현금 ₩</th><th>은행 ₩</th><th>$</th><th>현금 ฿</th><th>은행 ฿</th><th>비고</th></tr>
     ${body}
-    <tr class="dl-sum"><td colspan="3">합계 (${rows.length}건)</td><td>${nf(sum.kc)}</td><td>${nf(sum.kt)}</td><td>${nf(sum.usd)}</td><td>${nf(sum.tc)}</td><td>${nf(sum.tt)}</td><td></td></tr>
-  </table>` : `<div style="padding:10px;color:#888;">${esc(day)} 작성일자로 입금된 발란스가 없습니다.</div>`;
+    <tr class="dl-sum"><td colspan="4">합계 (${rows.length}건)</td><td>${nf(sum.kc)}</td><td>${nf(sum.kt)}</td><td>${nf(sum.usd)}</td><td>${nf(sum.tc)}</td><td>${nf(sum.tt)}</td><td></td></tr>
+  </table>` : `<div style="padding:10px;color:#888;">${esc(_dlLabel())} 작성일자로 입금된 발란스가 없습니다.</div>`;
+}
+// 일계표 줄을 누르면 그 정산서를 열어 발란스 화면으로
+async function dlOpenBalance(id){
+  if (!(submissionsDB||[]).some(x => x.id === id)) { try { await loadSubmissions(); } catch(e) {} }
+  if (!(submissionsDB||[]).some(x => x.id === id)) { showToast('❌ 이 정산서를 찾지 못했습니다(삭제됐을 수 있음).', true); return; }
+  closeDailyLedger();
+  await openSubData(id, 'balance');
 }
 function printDailyLedger(){
-  const day = document.getElementById('dlDate').value || _balToday();
+  const day = _dlLabel();
   const html = document.getElementById('dlResult').innerHTML;
   const w = window.open('', '_blank', 'width=1000,height=700');
   if (!w) { showToast('❌ 팝업이 막혀 있습니다. 팝업 허용 후 다시 눌러 주세요.', true); return; }
@@ -4740,7 +4778,7 @@ function printDailyLedger(){
     table{border-collapse:collapse;width:100%;font-size:12px;}
     th,td{border:1px solid #999;padding:4px 7px;white-space:nowrap;text-align:right;}
     th{background:#f0f0f0;text-align:center;}
-    td:nth-child(-n+3){text-align:left;} td.dl-memo{text-align:left;white-space:normal;}
+    td:nth-child(-n+4){text-align:left;} td.dl-memo{text-align:left;white-space:normal;}
     tr.dl-sum td{font-weight:800;background:#f6f6f6;}
   </style></head><body><h2>📒 일계표 — ${day}</h2>${html}
   <script>window.onload=function(){window.print();setTimeout(function(){window.close();},300);};<\/script></body></html>`);
