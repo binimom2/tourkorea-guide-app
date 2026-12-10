@@ -226,8 +226,10 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 input[type=number]{-moz-appearance:textfield;}
 table.subtbl input.numcell{text-align:center;}
 /* 복사 버튼이 붙는 칸(가이드 이름 등) — 이름은 …로 잘려도 버튼은 항상 보이게 */
-table.subtbl td.copycell{display:flex;align-items:center;gap:4px;overflow:visible;}
-table.subtbl td.copycell .cellcopy-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}table.subtbl td.copycell .cellcopy{flex:0 0 auto;border:1px solid #dfe3ea;background:#fff;border-radius:4px;padding:0 4px;font-size:11px;line-height:16px;cursor:pointer;color:#6b7484;}
+/* td 자체를 flex로 하면 표 칸에서 빠져 옆에 흰 빈칸이 생긴다(1210) → td는 그대로, 안쪽 div만 가로 배치 */
+table.subtbl td.copycell{overflow:visible;}
+table.subtbl td.copycell .cellcopy-in{display:flex;align-items:center;gap:4px;max-width:180px;}
+table.subtbl td.copycell .cellcopy-v{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}table.subtbl td.copycell .cellcopy{flex:0 0 auto;border:1px solid #dfe3ea;background:#fff;border-radius:4px;padding:0 4px;font-size:11px;line-height:16px;cursor:pointer;color:#6b7484;}
 table.subtbl td.copycell .cellcopy:hover{background:#eef2fb;color:#2c62d6;}
 .subtbl-empty{padding:16px;text-align:center;color:#b0b6c2;font-size:11.5px;}
 .subtbl-empty-row td{text-align:center;color:#c3c8d2;padding:10px;}
@@ -235,6 +237,7 @@ table.subtbl td.copycell .cellcopy:hover{background:#eef2fb;color:#2c62d6;}
 .row-actions{display:flex;gap:8px;justify-content:flex-end;white-space:nowrap;}
 .row-actions a{font-size:11px;font-weight:700;cursor:pointer;}
 .act-baht{color:#9aa1af;}
+.act-copy{color:#6b7484;}.act-copy:hover{color:#2c62d6;}
 .act-move{color:#8892a0;font-weight:900;}
 .act-edit{color:#3457d5;}
 .act-del{color:#e0483f;}
@@ -1327,7 +1330,7 @@ async function pushDailyBackup(key,serverVal){
 /* ── 버전 게이트: 오래 열어둔 구버전 탭이 최신 데이터를 통째로 덮어쓰는 것을 원천 차단 ──
    배포할 때마다 TRV_APP_VERSION을 올린다. 최신 탭이 서버에 자기 버전을 기록하고,
    그보다 낮은 탭은 저장 직전에 막혀 새로고침을 강제받는다. 유실의 근본 원인 차단. */
-const TRV_APP_VERSION = 34;   // 배포마다 +1 (구버전 탭 저장차단 기준). v34: HOTELS 호텔명·GOLF 골프장명 옆 ⧉ 단추 — 누르면 그 줄 전체를 한 줄 글로 복사. v33: 예약을 열 때·창으로 돌아올 때 서버 최신본을 받아 옴(두 창 중 뒤 창이 옛 사본으로 열려 가이드 전도금 사라짐, 1126) + 같은 편명 시간만 바뀌면 새 시간 자동 선택.v32: 예약 복사 두 번 눌림→2벌 생성 막음(잠금·같은팀 확인·실패 되돌림). v31: SHOW/RESTAURANT/MASSAGE에 PAYING 칸(옛 탭이 고치면 이 칸이 지워지므로 버전 올림), TIME·CFM 좁게 + 원가서 호텔 비고를 기간별로 골라 합치기/나누기(「위 기간과 비고 합치기」, 옛 전체 공통은 열면 자동 변환). v30: 저장 두 번이 겹치면 남의 새 예약이 「내가 지운 것」으로 보여 삭제되던 것 — 기준값을 저장 시작 순간에 잡고, [삭제] 단추로 지운 예약 말고는 서버에서 지우지 않음(10/30 270226-01 사라짐). v29: 조건부 저장 — 읽은 뒤 그 사이 남이 저장했으면 덮지 않고 최신본에 다시 합쳐 저장(10/26 새 예약 항공이 동시 저장에 덮여 사라짐). v28: 최종 안전망 — 지금 창에서 고치는 예약이 아닌데 서버보다 옛 시각(updatedAt)의 사본으로 바꾸려 하면 서버 것을 둠(경로와 상관없이 낡은 화면 덮어쓰기 차단, 사장님 1022).v27: 최신 목록을 못 받은(로그인 끊긴 채 연) 화면에서 저장하면 서버의 모든 팀을 낡은 사본으로 바꾸던 것 — 지금 창의 예약만 바꾸고, 다시 로그인하면 목록을 새로 받음(10/22 13:14 13팀 되돌아감).v26: 같은 줄 동시 수정은 칸 단위로 합침 — 한 사람 CFM·REMARK, 다른 사람 PAYING이면 둘 다 살림(10/20 PAYING 사라짐, 2026-10-21). v25: Del 확인창·연동 입출금 Edit 연결 유지·동시편집 ฿ 지불 합침(가이드 전도금 사라짐, 2026-10-19). v24: 충돌 확인창 [취소] 뒤 예약창이 옛 내용으로 남아, 다시 저장하면 남이 넣은 호텔 줄 등이 사라지던 유실 수정 — 취소하면 창도 최신본으로 다시 엶(1015 11/22 팀) / v23: 원가서 골프장도 시즌별 비고 + 「비고 공통 사용」(기본 공통, 사장님 1008) /v22: 원가서 검색칸이 골프장·호텔·관광을 한 번에 찾음(전체 검색, 사장님 0922) / v21: 시간 초과 자동 로그아웃 1시간→4시간, 시간 초과 때 저장 안 한 입력은 버림(초안·미룬 저장 삭제 후 새로고침, 사장님 0922) / v20: 초안(draft) 되살리기 유실 수정 — 창 닫으면 초안 삭제, 안 바꾼 초안은 안 띄움, 되살릴 땐 「내가 바꾼 부분」만 최신본 위에 3-way 병합(11/08 팀 호텔 리마크 사라짐 원인) / v19: 원가서 관광·식당외에 「비고 공통 사용」 — 기간이 여러 개여도 비고 한 칸으로 합침(호텔 탭과 같은 방식) / v18: 상단 합산(MD/TK 인원)을 체크인 날짜 기준으로 — 달력과 같은 팀만 / v17: 신규 예약 저장 실패 후 [Create] 재시도 시 순번이 -02,-03…으로 밀리던 버그 수정 / v16: 세부배정 편집 줄이 포커스 이탈로 닫히지 않게(Save·Cancel·Enter로만) / v12: REMARK·PAYING 입력칸이 열 너비만큼 넓게 시작 + SHOW REMARK 넓은 칸 / v13: 가이드 이름 전부 보이기 / v14: 가이드 이름 복사 단추 제거 / v15: 가이드 이름·전화는 글자만큼만, 남는 폭은 REMARK로. v6: 순번재부여 아이콘화 / v7: GOLF 표 날짜순 정렬 / v8: SHOW 날짜순 정렬 + 가이드명 복사(⧉) + 거래처칸 '직접입력…' / v9: HOTEL 체크인 날짜순 정렬 / v10: REMARK·PAYING 등 글자칸 자동완성 복구 / v11: 로그인 끊김 즉시 표시 + 입력 초안 보관 + 재로그인 후 자동 재저장
+const TRV_APP_VERSION = 34;   // 배포마다 +1 (구버전 탭 저장차단 기준). v34: HOTELS·GOLF 줄 끝(Edit·Del·฿ 옆) ⧉ — 누르면 그 줄 전체를 한 줄 글로 복사. v33: 예약을 열 때·창으로 돌아올 때 서버 최신본을 받아 옴(두 창 중 뒤 창이 옛 사본으로 열려 가이드 전도금 사라짐, 1126) + 같은 편명 시간만 바뀌면 새 시간 자동 선택.v32: 예약 복사 두 번 눌림→2벌 생성 막음(잠금·같은팀 확인·실패 되돌림). v31: SHOW/RESTAURANT/MASSAGE에 PAYING 칸(옛 탭이 고치면 이 칸이 지워지므로 버전 올림), TIME·CFM 좁게 + 원가서 호텔 비고를 기간별로 골라 합치기/나누기(「위 기간과 비고 합치기」, 옛 전체 공통은 열면 자동 변환). v30: 저장 두 번이 겹치면 남의 새 예약이 「내가 지운 것」으로 보여 삭제되던 것 — 기준값을 저장 시작 순간에 잡고, [삭제] 단추로 지운 예약 말고는 서버에서 지우지 않음(10/30 270226-01 사라짐). v29: 조건부 저장 — 읽은 뒤 그 사이 남이 저장했으면 덮지 않고 최신본에 다시 합쳐 저장(10/26 새 예약 항공이 동시 저장에 덮여 사라짐). v28: 최종 안전망 — 지금 창에서 고치는 예약이 아닌데 서버보다 옛 시각(updatedAt)의 사본으로 바꾸려 하면 서버 것을 둠(경로와 상관없이 낡은 화면 덮어쓰기 차단, 사장님 1022).v27: 최신 목록을 못 받은(로그인 끊긴 채 연) 화면에서 저장하면 서버의 모든 팀을 낡은 사본으로 바꾸던 것 — 지금 창의 예약만 바꾸고, 다시 로그인하면 목록을 새로 받음(10/22 13:14 13팀 되돌아감).v26: 같은 줄 동시 수정은 칸 단위로 합침 — 한 사람 CFM·REMARK, 다른 사람 PAYING이면 둘 다 살림(10/20 PAYING 사라짐, 2026-10-21). v25: Del 확인창·연동 입출금 Edit 연결 유지·동시편집 ฿ 지불 합침(가이드 전도금 사라짐, 2026-10-19). v24: 충돌 확인창 [취소] 뒤 예약창이 옛 내용으로 남아, 다시 저장하면 남이 넣은 호텔 줄 등이 사라지던 유실 수정 — 취소하면 창도 최신본으로 다시 엶(1015 11/22 팀) / v23: 원가서 골프장도 시즌별 비고 + 「비고 공통 사용」(기본 공통, 사장님 1008) /v22: 원가서 검색칸이 골프장·호텔·관광을 한 번에 찾음(전체 검색, 사장님 0922) / v21: 시간 초과 자동 로그아웃 1시간→4시간, 시간 초과 때 저장 안 한 입력은 버림(초안·미룬 저장 삭제 후 새로고침, 사장님 0922) / v20: 초안(draft) 되살리기 유실 수정 — 창 닫으면 초안 삭제, 안 바꾼 초안은 안 띄움, 되살릴 땐 「내가 바꾼 부분」만 최신본 위에 3-way 병합(11/08 팀 호텔 리마크 사라짐 원인) / v19: 원가서 관광·식당외에 「비고 공통 사용」 — 기간이 여러 개여도 비고 한 칸으로 합침(호텔 탭과 같은 방식) / v18: 상단 합산(MD/TK 인원)을 체크인 날짜 기준으로 — 달력과 같은 팀만 / v17: 신규 예약 저장 실패 후 [Create] 재시도 시 순번이 -02,-03…으로 밀리던 버그 수정 / v16: 세부배정 편집 줄이 포커스 이탈로 닫히지 않게(Save·Cancel·Enter로만) / v12: REMARK·PAYING 입력칸이 열 너비만큼 넓게 시작 + SHOW REMARK 넓은 칸 / v13: 가이드 이름 전부 보이기 / v14: 가이드 이름 복사 단추 제거 / v15: 가이드 이름·전화는 글자만큼만, 남는 폭은 REMARK로. v6: 순번재부여 아이콘화 / v7: GOLF 표 날짜순 정렬 / v8: SHOW 날짜순 정렬 + 가이드명 복사(⧉) + 거래처칸 '직접입력…' / v9: HOTEL 체크인 날짜순 정렬 / v10: REMARK·PAYING 등 글자칸 자동완성 복구 / v11: 로그인 끊김 즉시 표시 + 입력 초안 보관 + 재로그인 후 자동 재저장
 const TRV_VERSION_KEY = 'trv_app_version';
 async function _trvVersionSync(){
   try{
@@ -2861,8 +2864,8 @@ const SUBSECTIONS=[
     const s=(k)=>rows.reduce((a,r)=>a+(parseInt(r[k])||0),0);
     return `${s('adt')+s('chd')}+${s('tc')}TC(${s('inf')}INF)`;
   }},
-  {key:'hotels',label:'HOTELS',fields:[
-    {k:'hotel',label:'HOTEL',type:'text',vendorKey:'HOTEL',fw:140,copy:copyLineHotel},   // ⧉ 줄 전체 복사(사장님 1210)
+  {key:'hotels',label:'HOTELS',copyLine:copyLineHotel,fields:[   // copyLine: 줄 끝 ⧉ = 줄 전체 복사(사장님 1210)
+    {k:'hotel',label:'HOTEL',type:'text',vendorKey:'HOTEL',fw:140},
     {k:'roomtype',label:'TYPE',type:'text',fw:80},
     {k:'chkin',label:'CHECK-IN',type:'date',fw:108},
     {k:'nights',label:'N/S',type:'number',fw:40},
@@ -2871,9 +2874,9 @@ const SUBSECTIONS=[
     {k:'paying',label:'PAYING',type:'text',fw:280,fwMin:100,cls:'col-wide'},
     {k:'remark',label:'REMARK',type:'text',fw:340,fwMin:150,cls:'col-wide'},
   ]},
-  {key:'golfs',label:'GOLF',fields:[
+  {key:'golfs',label:'GOLF',copyLine:copyLineGolf,fields:[
     {k:'date',label:'DATE',type:'date',fw:108},
-    {k:'club',label:'CLUB',type:'text',vendorKey:'CLUB',fw:200,copy:copyLineGolf},     // ⧉ 줄 전체 복사(사장님 1210)
+    {k:'club',label:'CLUB',type:'text',vendorKey:'CLUB',fw:200},
     {k:'hole',label:'HOLE',type:'select',options:['18','27','36'],fw:64},
     {k:'pax',label:'PAX',type:'number',fw:40},
     {k:'teeup',label:'TEE TIME',type:'text',fw:70},
@@ -5412,12 +5415,10 @@ function subsecHtml(sec){
       // copy:true 칸은 값을 span으로 감싸고 ⧉ 버튼을 붙인다(칸이 좁아 …로 잘려도 전체를 복사할 수 있게)
       const canCopy=c.copy&&row[c.k];
       const cls=[c.cls,canCopy?'copycell':''].filter(Boolean).join(' ');
-      // copy가 함수면 그 줄 전체를 한 줄 글로 만들어 단추에 담아 둔다(누르면 줄 전체 복사)
-      const line=canCopy&&typeof c.copy==='function'?c.copy(row):'';
-      const inner=canCopy?`<span class="cellcopy-v">${txt}</span><button type="button" class="cellcopy" title="${line?'줄 전체 복사':'복사'}"${line?` data-copy="${escapeAttr(line)}"`:''} onclick="copyCellText(this)">⧉</button>`:txt;
+      const inner=canCopy?`<div class="cellcopy-in"><span class="cellcopy-v">${txt}</span><button type="button" class="cellcopy" title="복사" onclick="copyCellText(this)">⧉</button></div>`:txt;
       return `<td${cls?` class="${cls}"`:''}${c.fwMin?` style="max-width:${c.fw}px;"`:''}>${inner}</td>`;
     }).join('')}
-      <td><div class="row-actions">${sec.reorderable?`<a class="act-move" onclick="moveSubRow('${sec.key}',${i},-1)"${i===0?' style="visibility:hidden;"':''}>▲</a><a class="act-move" onclick="moveSubRow('${sec.key}',${i},1)"${i===rows.length-1?' style="visibility:hidden;"':''}>▼</a>`:''}<a class="act-edit" onclick="editSubRow('${sec.key}',${i})">Edit</a><a class="act-del" onclick="delSubRow('${sec.key}',${i})">Del</a>${PAYING_SYNC[sec.key]?`<a class="act-baht" onclick="promptVendorBaht('${sec.key}',${i})">฿</a>`:''}</div></td>
+      <td><div class="row-actions">${sec.reorderable?`<a class="act-move" onclick="moveSubRow('${sec.key}',${i},-1)"${i===0?' style="visibility:hidden;"':''}>▲</a><a class="act-move" onclick="moveSubRow('${sec.key}',${i},1)"${i===rows.length-1?' style="visibility:hidden;"':''}>▼</a>`:''}<a class="act-edit" onclick="editSubRow('${sec.key}',${i})">Edit</a><a class="act-del" onclick="delSubRow('${sec.key}',${i})">Del</a>${PAYING_SYNC[sec.key]?`<a class="act-baht" onclick="promptVendorBaht('${sec.key}',${i})">฿</a>`:''}${sec.copyLine?(()=>{ const line=sec.copyLine(row); return line?`<a class="act-copy" title="줄 전체 복사" data-copy="${escapeAttr(line)}" onclick="copyCellText(this)">⧉</a>`:''; })():''}</div></td>
     </tr>`).join('')}
     ${(!rows.length&&!isEditingHere)?`<tr class="subtbl-empty-row"><td colspan="${cols.length+1}">-</td></tr>`:''}
     </tbody>
