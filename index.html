@@ -8083,8 +8083,10 @@ async function downloadShoppingExcel() {
   const CENTER_MAP={jewell:'지노잼',latex:'라텍스',beomrung:'범룽디',taiko:'타이코',herb:'타이코허브'};
   const CENTER_ORDER=['jewell','beomrung','taiko','herb','latex'];
 
-  const HDRS=['정산코드','가이드명','상품명','인원','쇼핑센터','구분','D/C%','판매액','COM%','COM금액','KB%','KB금액','총COM합산','입금일자','비고'];
-  const WIDTHS=[14,10,16,6,10,8,7,12,7,12,7,12,12,12,14];
+  // 외상 = 쇼핑 탭 「외상체크」 칸(row.credit). 판매액 바로 옆에 둔다.
+  const HDRS=['정산코드','가이드명','상품명','인원','쇼핑센터','구분','D/C%','판매액','외상','COM%','COM금액','KB%','KB금액','총COM합산','입금일자','비고'];
+  const WIDTHS=[14,10,16,6,10,8,7,12,12,7,12,7,12,12,12,14];
+  const NC=HDRS.length;
   const TYPE_COLORS={ '외상':'FF00008B', '회사보고':'FFFF69B4', '반품':'FF8B0000' };
 
   const wb=new ExcelJS.Workbook();
@@ -8094,7 +8096,7 @@ async function downloadShoppingExcel() {
     ws.properties.defaultRowHeight=22;
 
     // 타이틀 행
-    ws.mergeCells(1,1,1,15);
+    ws.mergeCells(1,1,1,NC);
     const t=ws.getCell(1,1);
     t.value=title;
     t.font={bold:true,size:14,color:{argb:'FF1A6B8A'}};
@@ -8108,7 +8110,7 @@ async function downloadShoppingExcel() {
     hr.height=22;
 
     let rowIdx=3;
-    let sumSale=0, sumKb=0, sumComm=0;
+    let sumSale=0, sumKb=0, sumComm=0, sumCredit=0;
 
     rows.forEach(s=>{
       const guideName=s.guideName||'';
@@ -8125,8 +8127,9 @@ async function downloadShoppingExcel() {
         items.forEach(item=>{
           const sale=parseFloat((item.sale||'').toString().replace(/,/g,''))||0;
           const type=(item.type||'').trim();
-          // 미입력 빈 행(기본 생성 행 등)은 건너뜀
-          if (sale===0 && !type) return;
+          const credit=parseFloat((item.credit||'').toString().replace(/,/g,''))||0;
+          // 미입력 빈 행(기본 생성 행 등)은 건너뜀 — 외상만 적은 행은 남긴다
+          if (sale===0 && !type && !credit) return;
           const dc=parseFloat(item.dc)||0;
           const com=parseFloat(item.com)||0;
           // 매장 고정 KB%(latex/herb)면 저장된 옛 값(5% 등)과 무관하게 고정값으로 출력·재계산
@@ -8144,38 +8147,39 @@ async function downloadShoppingExcel() {
           _txt(r.getCell(6),type);
           _txt(r.getCell(7),dc+'%');
           _num(r.getCell(8),Math.round(sale));
-          _txt(r.getCell(9),com+'%');
-          _num(r.getCell(10),Math.round(commission));
-          _txt(r.getCell(11),kbPct+'%');
-          _num(r.getCell(12),Math.round(kbCom));
-          _num(r.getCell(13),Math.round(commission+kbCom));
-          _txt(r.getCell(14),'');
+          if(credit) _num(r.getCell(9),Math.round(credit)); else _txt(r.getCell(9),'');
+          _txt(r.getCell(10),com+'%');
+          _num(r.getCell(11),Math.round(commission));
+          _txt(r.getCell(12),kbPct+'%');
+          _num(r.getCell(13),Math.round(kbCom));
+          _num(r.getCell(14),Math.round(commission+kbCom));
           _txt(r.getCell(15),'');
-          // 구분별 강조색 (외상=진한파랑, 회사보고=분홍, 반품=진한빨강)
-          const tColor=TYPE_COLORS[type];
+          _txt(r.getCell(16),'');
+          // 구분별 강조색 (외상=진한파랑, 회사보고=분홍, 반품=진한빨강) — 외상 금액이 있는 줄도 진한파랑
+          const tColor=TYPE_COLORS[type] || (credit ? TYPE_COLORS['외상'] : null);
           if(tColor){
-            for(let ci=1; ci<=15; ci++){
+            for(let ci=1; ci<=NC; ci++){
               const cell=r.getCell(ci);
               cell.font={...(cell.font||{}), color:{argb:tColor}, bold:true};
             }
           }
-          sumSale+=sale; sumKb+=kbCom; sumComm+=commission;
+          sumSale+=sale; sumKb+=kbCom; sumComm+=commission; sumCredit+=credit;
         });
       });
       // 정산코드별 구분선
-      if(rowIdx>groupStartRow) _thickBottom(ws, rowIdx-1, 15);
+      if(rowIdx>groupStartRow) _thickBottom(ws, rowIdx-1, NC);
     });
 
     if(rowIdx===3){
       ws.getRow(3).height=22;
-      ws.mergeCells(3,1,3,15);
+      ws.mergeCells(3,1,3,NC);
       const c=ws.getCell(3,1); c.value='해당 기간 데이터 없음'; c.alignment={horizontal:'center'}; c.font={color:{argb:'FFAAAAAA'}};
     } else {
       ws.getRow(rowIdx).height=22;
       ws.mergeCells(rowIdx,1,rowIdx,7);
       const sc=ws.getCell(rowIdx,1); sc.value='합  계'; sc.font={bold:true}; sc.alignment={horizontal:'center'};
       sc.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFF3CD'}};
-      [[8,sumSale],[10,sumComm],[12,sumKb],[13,sumComm+sumKb]].forEach(([ci,v])=>{
+      [[8,sumSale],[9,sumCredit],[11,sumComm],[13,sumKb],[14,sumComm+sumKb]].forEach(([ci,v])=>{
         const c=ws.getCell(rowIdx,ci); c.value=Math.round(v); c.numFmt='#,##0;[Red]-#,##0'; c.font={bold:true};
         c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFF3CD'}};
         c.alignment={horizontal:'right'};
