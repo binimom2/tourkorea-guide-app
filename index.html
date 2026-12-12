@@ -8862,7 +8862,8 @@ function _bAccOptions(sel, withAll){
 function _bShopOptions(sel){
   return `<option value="">미지정</option>` + BANK_SHOPS.map(([k,n])=>`<option value="${k}"${k===sel?' selected':''}>${n}</option>`).join('');
 }
-const _bF = { acc:'', from:'', to:'', shop:'', onlyIn:true, imp:false };
+const _bF = { acc:'', from:'', to:'', shop:'', onlyIn:false, imp:false };   // 입출금 다 보이는 게 기본(사장님 2026-12-12)
+function _bUnassigned(){ return _bLive(bankDB.tx).filter(t=>t.credit>0 && !t.shop && (t.date||'')>=BANK_START); }
 function _bMonthDefault(){
   if(!_bF.from){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-2); const m=d.toISOString().slice(0,7), s=BANK_START.slice(0,7); _bF.from=m<s?s:m; }
   if(!_bF.to){ _bF.to=new Date().toISOString().slice(0,7); }
@@ -8894,7 +8895,7 @@ function _bFilteredTx(){
 }
 function _bRenderTx(){
   const list=_bFilteredTx();
-  const unassigned=_bLive(bankDB.tx).filter(t=>t.credit>0 && !t.shop).length;
+  const unassigned=_bUnassigned().length;
   let sIn=0,sOut=0; list.forEach(t=>{ sIn+=t.credit; sOut+=t.debit; });
   const inp='padding:5px 7px;border:1px solid #ccd;border-radius:6px;font-size:13px;';
   const rows=list.map(t=>`<tr${t.credit>0&&!t.shop?' style="background:#fff7e6;"':''}>
@@ -9008,7 +9009,7 @@ function _bRenderRec(){
       <div style="font-size:14px;font-weight:800;color:${Math.abs(diff)<1?'#16a34a':(diff<0?'#c0392b':'#7c3aed')};">${Math.abs(diff)<1?'✔ 일치':(diff<0?'미수 '+_bFmt0(-diff):'초과 '+_bFmt0(diff))}</div>
     </div>`;
   }).join('');
-  const unassigned=_bLive(bankDB.tx).filter(t=>t.credit>0 && !t.shop);
+  const unassigned=_bUnassigned();
   const unSum=unassigned.reduce((s,t)=>s+t.credit,0);
   return `
   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;">
