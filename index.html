@@ -6636,7 +6636,7 @@ async function _submitToAdminRun() {
 /* ══════════ 💵 행사비 지급금 ↔ Travel 가이드전도금 확인 (사장님 2026-12-12) ══════════
    지급금은 가이드가 입력하고, 회사 화면에서만 같은 정산코드의 Travel 예약과 맞는지 보여준다. 확인만 한다 — 어느 쪽 금액도 고치지 않고 정산도 막지 않는다.
    Travel 선지불은 주말 등에 늦게 입력되기도 해서, Travel 쪽이 적으면 오류(❌)가 아니라 「Travel 미입력」(⚠)으로 알린다.
-   Travel 예약 전체는 커서(전송량) 필요한 것만 추려 두고, 바뀐 경우에만 10분에 한 번까지 다시 받는다. */
+   Travel 예약 전체는 커서(전송량) 필요한 것만 추려 두고, 바뀐 경우에만 3분에 한 번까지 다시 받는다. */
 const ADV_KEY = 'guide_trv_adv';
 let _advPay = null;   // 회사지불 목록(예약코드 → 지불들). 커서 이 창의 메모리에만 둔다
 let _advData = null, _advState = '', _advBusy = null;   // _advData: {at, t, list:[{code,g:[가이드],items:[{n,d,a}],fx}]}
@@ -6655,7 +6655,7 @@ function _advLoad(force){
 }
 async function _advLoadRun(force, needPay){
   if (!_advData) { try { _advData = JSON.parse(localStorage.getItem(ADV_KEY)||'null'); } catch(e) {} if (_advData && !Array.isArray(_advData.list)) _advData = null; }
-  if (!force && _advData && Date.now()-_advData.t < 10*60000) { _advState='ok'; return; }
+  if (!force && _advData && Date.now()-_advData.t < 3*60000) { _advState='ok'; return; }
   try {
     await _ensureFreshToken();
     const { data:h, error:he } = await sb.from('guide_data').select('updated_at').eq('data_key','trv_reservations').maybeSingle();
@@ -6701,19 +6701,6 @@ function _advOfSub(s){
 function _advCard(s){
   if(currentRole==='guide' || !_advData) return '';
   const r=_advOfSub(s); return s.settled && r.k!=='diff' && r.k!=='less' ? '' : _advHTML(r);
-}
-function _advBar(list){
-  if(currentRole==='guide') return '';
-  const btn=`<button onclick="_advRefresh(true)" style="margin-left:8px;border:1px solid #ccd;background:#fff;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;">🔄 다시 확인</button>`;
-  let t='확인 중…';
-  if(_advData){
-    const c={}; list.filter(s=>!s.settled).forEach(s=>{ const k=_advOfSub(s).k; c[k]=(c[k]||0)+1; });
-    const d=new Date(_advData.t), p=n=>String(n).padStart(2,'0');
-    t=[c.ok&&`✔ 일치 ${c.ok}`,c.diff&&`❌ 다름 ${c.diff}`,c.less&&`⚠ Travel 미입력 ${c.less}`,c.code&&`⚠ 코드 확인 ${c.code}`].filter(Boolean).join(' · ')||'비교할 건 없음';
-    t+=` <span style="color:#999;font-weight:400;">(${p(d.getHours())}:${p(d.getMinutes())} 기준)</span>`;
-  }
-  if(_advState==='fail') t=(_advData?t+' · ':'')+'<span style="color:#c0392b;">Travel 자료를 새로 읽지 못했습니다</span>';
-  return `<div style="font-size:13px;font-weight:700;padding:8px 10px;margin-bottom:8px;background:#f6fafc;border:1px solid #d7e6ee;border-radius:8px;">지급금 확인: ${t}${btn}</div>`;
 }
 async function _advRefresh(force){
   await _advLoad(force);
@@ -6961,7 +6948,7 @@ function renderSubmissions() {
   } else {
     html += sorted.map(subCardHtml).join('');    // 그룹 헤더 없이 최신순으로 쭉
   }
-  body.innerHTML = _advBar(visibleDB) + html;
+  body.innerHTML = html;
 }
 
 // ══════════════════════════════════════════════════════
