@@ -2056,6 +2056,10 @@ const ELEVATED_ADMIN_IDS = ['lds1207'];   // 이 계정들은 로그인 시 admi
 
 let currentRole = null;
 let currentUser = null;
+// 🏦 통장관리는 이 두 계정만(이동섭·조수영). 실제 자료 잠금은 Supabase 정책 bank_only_two — 사람을 바꾸면 둘 다 고친다
+const BANK_USERS = ['dongseob@tourkorea-guide.app','sooyoung@tourkorea-guide.app'];
+function _bankAllowed(){ return !!currentUser && BANK_USERS.includes((currentUser.email||'').toLowerCase()); }
+function _bankBtnUI(){ const b=document.getElementById('btnBankMgr'); if(b) b.style.display=_bankAllowed()?'':'none'; }
 
 /* ══════════ 자동 로그아웃 ══════════
    아무 작업 없이 1시간이 지나면 로그아웃한다(예약관리 /travel/ 과 같은 규칙).
@@ -2401,7 +2405,7 @@ async function doLogin() {
         let role = meta.role || 'guide';
         if (ELEVATED_ADMIN_IDS.includes((accId||'').toLowerCase())) role = 'admin';
         const name = meta.name || (role==='admin' ? '관리자' : accId);
-        currentUser = { id: accId, username: accId, name: name, role: role, oneTime: !!meta.one_time, oneTimeSince: meta.one_time_since || '' };
+        currentUser = { email: (data.user && data.user.email) || '', id: accId,username: accId, name: name, role: role, oneTime: !!meta.one_time, oneTimeSince: meta.one_time_since || '' };
         currentRole = role;
         signedIn = true;
       }
@@ -2650,6 +2654,7 @@ function applyRoleUI() {
   document.querySelectorAll('.admin-only').forEach(el => {
     el.style.display = currentRole === 'admin' ? '' : 'none';
   });
+  _bankBtnUI();
   const btnSubmit = document.getElementById('btnSubmit');
   if (btnSubmit) btnSubmit.style.display = (currentRole === 'guide' || currentRole === 'admin' || currentRole === 'op') ? '' : 'none';
   const btnSave = document.getElementById('btnSave');
@@ -4850,6 +4855,7 @@ function updateSummary(){
   document.querySelectorAll('.admin-only').forEach(el=>{
     el.style.display=currentRole==='admin'?'block':'none';
   });
+  _bankBtnUI();
 
   try { calcBalance(); } catch(e) { console.error('calcBalance', e); }
 
@@ -5156,7 +5162,7 @@ async function pushGuideDailyBackup(key, serverVal){
 /* ── 버전 게이트: 오래 열어둔 구버전 탭이 최신 데이터를 통째로 덮어쓰는 것을 원천 차단 ──
    배포할 때마다 G_APP_VERSION을 올린다. 최신 탭이 서버에 자기 버전을 기록하고,
    그보다 낮은 탭은 저장 직전에 막혀 새로고침을 강제받는다. 유실의 근본 원인 차단. */
-const G_APP_VERSION = 21;   // 배포마다 +1 (구버전 탭 저장차단). v21: 🏦 통장관리(Admin) — 은행 내역 가져오기·샵 지정·샵별 대사(guide_bank_v1) / v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
+const G_APP_VERSION = 22;   // 배포마다 +1 (구버전 탭 저장차단). v22: 통장관리 이동섭·조수영만 / v21: 🏦 통장관리(Admin) — 은행 내역 가져오기·샵 지정·샵별 대사(guide_bank_v1) / v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
 const G_VERSION_KEY = 'guide_app_version';
 async function _gVersionSync(){
   try{
@@ -5596,7 +5602,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         let role = meta.role || 'guide';
         if (ELEVATED_ADMIN_IDS.includes((accId||'').toLowerCase())) role = 'admin';
         const name = meta.name || (role==='admin' ? '관리자' : accId);
-        currentUser = { id: accId, username: accId, name: name, role: role, oneTime: !!meta.one_time, oneTimeSince: meta.one_time_since || '' };
+        currentUser = { email: session.user.email || '', id: accId,username: accId, name: name, role: role, oneTime: !!meta.one_time, oneTimeSince: meta.one_time_since || '' };
         currentRole = role;
         if (await _oneTimeBlocked()) return;
         _completeLogin();
@@ -8653,6 +8659,7 @@ function _bTouch(){ bankDirty=true; _bDirtyUI(); }
 function _bDirtyUI(){ const b=document.getElementById('bankSaveBtn'); if(b) b.style.background = bankDirty ? '#dc2626' : '#1a6b8a'; const n=document.getElementById('bankDirtyNote'); if(n) n.textContent = bankDirty ? '저장 안 한 변경 있음' : ''; }
 
 async function openBankMgr(){
+  if(!_bankAllowed()){ showToast('통장관리 권한이 없습니다.', true); return; }
   document.getElementById('bankModal').style.display='flex';
   document.getElementById('bankBody').innerHTML='<div style="padding:30px;text-align:center;color:#888;">불러오는 중…</div>';
   await bankLoad();
