@@ -591,6 +591,17 @@ export async function onRequest(context) {
 
     /* 바뀐 게 있는지만 — 번호·수정시각 한 줄(사장님 2026-10-02 「30초 아닌 실시간」). 관리 화면이 몇 초마다 묻고, 바뀌었을 때만 list 를 받는다 */
     if (action === 'sig') {
+      /* 5초마다 묻는 자리라 전 예약의 줄을 다 받으면 전송량이 쌓인다(2026-12-12 월 5GB 초과) —
+         건수와 가장 최근 수정시각 한 줄만 받는다. 「_」는 \ 로 막아 golf_booktrash_ 가 안 걸리게. 안 되면 예전 방식으로 */
+      try {
+        const r = await fetch(SUPABASE_URL + '/rest/v1/guide_data?data_key=like.' + encodeURIComponent(PREFIX.replace(/_/g, '\\_') + '*')
+          + '&select=updated_at&order=updated_at.desc.nullslast&limit=1', { headers: srHeaders(KEY, { Prefer: 'count=exact' }) });
+        const total = /\/(\d+)$/.exec(r.headers.get('content-range') || '');
+        if (r.ok && total) {
+          const top = await r.json();
+          return json({ ok: true, sig: total[1] + ':' + String((top[0] && top[0].updated_at) || '') });
+        }
+      } catch (e) {}
       const rows = await srSelect(KEY, 'data_key=like.' + PREFIX + '*&select=data_key,updated_at&limit=1000');
       const l = (Array.isArray(rows) ? rows : []).filter(r => r && String(r.data_key || '').startsWith(PREFIX));
       return json({ ok: true, sig: l.length + ':' + l.map(r => String(r.updated_at || '')).sort().pop() });
