@@ -8980,7 +8980,7 @@ function _bRenderCfg(){
     return `<tr>
       <td><input value="${_bEsc(a.name)}" onchange="_bSetAcc('${a.id}','name',this.value)" style="${inp}width:140px;"></td>
       <td><input value="${_bEsc(a.bank)}" onchange="_bSetAcc('${a.id}','bank',this.value)" style="${inp}width:90px;"></td>
-      <td><input value="${_bEsc(a.no)}" onchange="_bSetAcc('${a.id}','no',this.value)" placeholder="끝 4자리" style="${inp}width:90px;"></td>
+      <td><input value="${_bEsc(a.no)}" onchange="_bSetAcc('${a.id}','no',this.value)" placeholder="첫 4자리" style="${inp}width:90px;"></td>
       <td style="color:#888;font-size:12px;">거래 ${n}건</td>
       <td><button onclick="_bDelAcc('${a.id}')" style="border:none;background:none;cursor:pointer;color:#bbb;">✕</button></td></tr>`;
   }).join('');
