@@ -78,6 +78,25 @@ async function findUserByEmail(key, email) {
   return byLocal;
 }
 
+/* 🔒 보호 계정(이동섭·조수영) — 통장관리를 여는 계정이라 비밀번호·아이디·역할 변경과 삭제는 이 두 사람만.
+   역할(user_metadata)은 본인이 고칠 수 있는 값이라 여기서는 이메일로만 판별한다.
+   사람을 바꾸면 index.html BANK_USERS · Supabase 정책 bank_only_two 도 같이 고친다. */
+const PROTECTED_EMAILS = ['dongseob@tourkorea-guide.app', 'sooyoung@tourkorea-guide.app'];
+const isProtected = (email) => PROTECTED_EMAILS.includes(String(email || '').trim().toLowerCase());
+const PROTECTED_MSG = '보호된 계정입니다. 이동섭·조수영 계정으로 로그인해야 바꿀 수 있습니다.';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// 대상 계정을 바꿔도 되는지 확인. 되면 null, 안 되면 오류 응답(확인을 못 해도 막는다)
+async function guardTarget(key, caller, id) {
+  if (!UUID_RE.test(String(id))) return json({ error: '계정 번호 형식이 잘못되었습니다.' }, 400);
+  if (isProtected(caller.email)) return null;
+  const r = await fetch(SUPABASE_URL + '/auth/v1/admin/users/' + id, { headers: adminHeaders(key) });
+  if (r.status === 404) return null;   // 없는 계정 — 뒤의 처리에 맡긴다
+  const u = r.ok ? await r.json().catch(() => null) : null;
+  if (!u || !u.id) return json({ error: '대상 계정을 확인하지 못해 멈췄습니다. 잠시 뒤 다시 해주세요.' }, 502);
+  return isProtected(u.email) ? json({ error: PROTECTED_MSG }, 403) : null;
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method !== 'POST') return json({ error: 'POST 요청만 허용됩니다.' }, 405);
@@ -98,6 +117,7 @@ export async function onRequest(context) {
       const email = (body.email || '').trim().toLowerCase();
       const password = body.password || '';
       if (!email || !password) return json({ error: '이메일과 비밀번호가 필요합니다.' }, 400);
+      if (isProtected(email) && !isProtected(caller.email)) return json({ error: PROTECTED_MSG }, 403);
       const r = await fetch(SUPABASE_URL + '/auth/v1/admin/users', {
         method: 'POST',
         headers: adminHeaders(KEY),
@@ -123,6 +143,7 @@ export async function onRequest(context) {
       let id = body.id;
       if (!id && body.email) { const hit = await findUserByEmail(KEY, body.email); id = hit && hit.id; }
       if (!id) return json({ error: '삭제할 계정을 찾지 못했습니다.' }, 404);
+      const denied = await guardTarget(KEY, caller, id); if (denied) return denied;
       const r = await fetch(SUPABASE_URL + '/auth/v1/admin/users/' + id, { method: 'DELETE', headers: adminHeaders(KEY) });
       if (!r.ok && r.status !== 404) {
         const data = await r.json().catch(() => ({}));
@@ -135,6 +156,7 @@ export async function onRequest(context) {
       let id = body.id;
       if (!id && body.email) { const hit = await findUserByEmail(KEY, body.email); id = hit && hit.id; }
       if (!id) return json({ error: '대상 계정을 찾지 못했습니다.' }, 404);
+      const denied = await guardTarget(KEY, caller, id); if (denied) return denied;
       const password = body.password || '';
       if (!password) return json({ error: '새 비밀번호가 필요합니다.' }, 400);
       const r = await fetch(SUPABASE_URL + '/auth/v1/admin/users/' + id, {
@@ -151,6 +173,8 @@ export async function onRequest(context) {
       let id = body.id;
       if (!id && body.oldEmail) { const hit = await findUserByEmail(KEY, body.oldEmail); id = hit && hit.id; }
       if (!id) return json({ error: '대상 계정을 찾지 못했습니다.' }, 404);
+      const denied = await guardTarget(KEY, caller, id); if (denied) return denied;
+      if (isProtected(body.email) && !isProtected(caller.email)) return json({ error: PROTECTED_MSG }, 403);
       const patch = {};
       if (body.email) { patch.email = String(body.email).toLowerCase(); patch.email_confirm = true; }
       if (body.password) patch.password = body.password;
