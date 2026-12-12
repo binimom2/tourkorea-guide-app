@@ -8584,6 +8584,7 @@ async function downloadLedgerExcel() {
    저장 규칙: 덮어쓰기 금지 — 저장 직전 서버본을 다시 읽어 id별 병합(수정시각 u가 최신인 쪽), 저장 전 백업.
    지우기는 del:true 표시(실제 삭제 안 함). */
 const BANK_KEY = 'guide_bank_v1';
+const BANK_START = '2026-12-01';   // 통장 정리 시작일(사장님 2026-12-12) — 이보다 앞 거래는 가져오지 않고, 기간도 여기부터
 const BANK_SHOPS = [['jewell','지노잼'],['latex','GM라텍스'],['beomrung','범룽디'],['taiko','타이코'],['herb','허브'],['etc','쇼핑 외']];
 const BANK_SHOP_NAME = Object.fromEntries(BANK_SHOPS);
 // 적요·상세에 이 글자가 있으면 그 샵으로 자동 지정 (허브를 타이코보다 먼저: 「타이코허브」)
@@ -8777,8 +8778,10 @@ async function bankImport(){
     if(text.includes('�')){ try{ text=new TextDecoder('windows-874').decode(buf); }catch(e){} }   // 태국 은행 옛 인코딩
     if(text.includes('�')){ try{ text=new TextDecoder('euc-kr').decode(buf); }catch(e){} }       // 한국 은행
   }
-  const parsed=_bParseText(text);
-  if(!parsed.length){ showToast('읽을 수 있는 거래가 없습니다. 은행 CSV 또는 엑셀에서 복사한 표를 넣어주세요.', true); return; }
+  const all=_bParseText(text);
+  if(!all.length){ showToast('읽을 수 있는 거래가 없습니다. 은행 CSV 또는 엑셀에서 복사한 표를 넣어주세요.', true); return; }
+  const parsed=all.filter(p=>p.date>=BANK_START), old=all.length-parsed.length;
+  if(!parsed.length){ showToast(`${old}건 모두 ${BANK_START} 이전 거래라 가져오지 않았습니다.`, true); return; }
   const have=new Set(_bLive(bankDB.tx).map(t=>t.key));
   let added=0, skipped=0, auto=0;
   for(const p of parsed){
@@ -8792,7 +8795,7 @@ async function bankImport(){
   fileEl.value=''; document.getElementById('bankImpText').value='';
   _bF.imp=true;
   if(added) _bTouch();
-  showToast(`가져오기: 새 거래 ${added}건 (샵 자동지정 ${auto}건)${skipped?`, 이미 있는 ${skipped}건 건너뜀`:''} — 💾 저장을 눌러야 서버에 남습니다.`);
+  showToast(`가져오기: 새 거래 ${added}건 (샵 자동지정 ${auto}건)${skipped?`, 이미 있는 ${skipped}건 건너뜀`:''}${old?`, ${BANK_START} 이전 ${old}건 제외`:''} — 💾 저장을 눌러야 서버에 남습니다.`);
   renderBank();
 }
 
@@ -8807,7 +8810,7 @@ function _bShopOptions(sel){
 }
 const _bF = { acc:'', from:'', to:'', shop:'', onlyIn:true, imp:false };
 function _bMonthDefault(){
-  if(!_bF.from){ const d=new Date(); d.setMonth(d.getMonth()-2); _bF.from=d.toISOString().slice(0,7); }
+  if(!_bF.from){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-2); const m=d.toISOString().slice(0,7), s=BANK_START.slice(0,7); _bF.from=m<s?s:m; }
   if(!_bF.to){ _bF.to=new Date().toISOString().slice(0,7); }
 }
 function renderBank(){
