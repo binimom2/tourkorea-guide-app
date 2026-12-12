@@ -8658,8 +8658,12 @@ async function bankSave(){
       // 저장하는 사이에 가져오거나 고친 것은 버리지 않고 얹는다(아직 서버엔 없으니 「저장 안 한 변경」으로 남김)
       bankDB = seq0===_bSeq ? merged : _bMerge(merged, bankDB); bankDirty = seq0!==_bSeq;
       try{ localStorage.setItem(BANK_KEY, JSON.stringify(bankDB)); }catch(e){}
-      showToast('✅ 통장 자료 저장 완료');
+      const slipOk = await _bSlipSave();   // 송금증은 따로 저장. 실패하면 「저장 안 한 변경」으로 남긴다
+      bankDirty = seq0!==_bSeq || !slipOk;
+      if(slipOk) showToast('✅ 통장 자료 저장 완료');
+      else showToast('⚠️ 통장 거래는 저장됐지만 송금증 목록은 저장하지 못했습니다. 잠시 뒤 💾 저장을 다시 눌러주세요.', true);
       renderBank();
+      return slipOk;
     }
     return ok;
   } finally {
@@ -8676,6 +8680,7 @@ async function openBankMgr(){
   document.getElementById('bankModal').style.display='flex';
   document.getElementById('bankBody').innerHTML='<div style="padding:30px;text-align:center;color:#888;">불러오는 중…</div>';
   await bankLoad();
+  await _bSlipLoad();
   try{ await loadSubmissions(); }catch(e){}
   bankDirty=false;
   renderBank();
@@ -8895,7 +8900,7 @@ function _bMonthDefault(){
 function renderBank(){
   if(!bankDB) return;
   _bMonthDefault();
-  const tabs=[['tx','📄 입출금 내역'],['rec','🧾 샵별 대사'],['cfg','⚙ 계좌·자동지정']];
+  const tabs=[['tx','📄 입출금 내역'],['slip','🧾 송금증 맞추기'],['rec','📊 샵별 대사'],['cfg','⚙ 계좌·자동지정']];
   document.getElementById('bankTabs').innerHTML = tabs.map(([k,n])=>
     `<button onclick="switchBankTab('${k}')" style="padding:7px 14px;border:none;border-radius:8px;cursor:pointer;font-weight:700;font-size:13px;${bankTab===k?'background:#1a6b8a;color:#fff;':'background:#eef2f5;color:#333;'}">${n}</button>`).join('');
   const body=document.getElementById('bankBody');
@@ -8907,6 +8912,7 @@ function renderBank(){
     if(keep){ if(keep.acc&&!_bF.accPick) g('bankImpAcc').value=keep.acc; if(keep.files&&keep.files.length) g('bankImpFile').files=keep.files; g('bankImpText').value=keep.text; }
     _bF.accPick=false;
   }
+  else if(bankTab==='slip') body.innerHTML=_bRenderSlip();
   else if(bankTab==='rec') body.innerHTML=_bRenderRec();
   else body.innerHTML=_bRenderCfg();
   _bDirtyUI();
@@ -8935,7 +8941,7 @@ function _bRenderTx(){
       <td style="text-align:right;color:#c0392b;">${_bFmt(t.debit)}</td>
       <td style="text-align:right;color:#1a6b8a;font-weight:700;">${_bFmt(t.credit)}</td>
       <td style="text-align:right;color:#888;">${_bFmt(t.balance)}</td>
-      <td>${t.credit>0?`<select onchange="_bSetTx('${t.id}','shop',this.value)" style="${inp}">${_bShopOptions(t.shop)}</select>`:''}</td>
+      <td>${t.credit>0?`<select onchange="_bSetTx('${t.id}','shop',this.value)" style="${inp}">${_bShopOptions(t.shop)}</select>${t.slip?`<span title="송금증과 맞춘 입금" style="color:#16a34a;font-weight:700;"> 🧾✔</span>`:``}`:''}</td>
       <td><input value="${_bEsc(t.memo)}" onchange="_bSetTx('${t.id}','memo',this.value)" style="${inp}width:150px;"></td>
       <td style="font-size:11px;color:#666;max-width:220px;">${_bEsc([t.desc,t.channel,t.detail].filter(Boolean).join(' · '))}</td>
       <td><button onclick="_bDelTx('${t.id}')" title="이 줄 지우기" style="border:none;background:none;cursor:pointer;color:#bbb;">✕</button></td>
@@ -9070,7 +9076,7 @@ function _bRenderCfg(){
     return `<tr>
       <td><input value="${_bEsc(a.name)}" onchange="_bSetAcc('${a.id}','name',this.value)" style="${inp}width:140px;"></td>
       <td><input value="${_bEsc(a.bank)}" onchange="_bSetAcc('${a.id}','bank',this.value)" style="${inp}width:90px;"></td>
-      <td><input value="${_bEsc(a.no)}" onchange="_bSetAcc('${a.id}','no',this.value)" placeholder="첫 4자리" style="${inp}width:90px;"></td>
+      <td><input value="${_bEsc(a.no)}" onchange="_bSetAcc('${a.id}','no',this.value)" placeholder="계좌번호 전체" style="${inp}width:130px;"></td>
       <td style="color:#888;font-size:12px;">거래 ${n}건</td>
       <td><button onclick="_bDelAcc('${a.id}')" style="border:none;background:none;cursor:pointer;color:#bbb;">✕</button></td></tr>`;
   }).join('');
@@ -9107,6 +9113,240 @@ function _bDelAcc(id){
 function _bSetRule(id,k,v){ const r=bankDB.rules.find(x=>x.id===id); if(!r) return; r[k]=v; r.u=_bNow(); _bTouch(); }
 function _bAddRule(){ bankDB.rules.push({id:_bId(),kw:'',shop:'jewell',u:_bNow()}); _bTouch(); renderBank(); }
 function _bDelRule(id){ const r=bankDB.rules.find(x=>x.id===id); if(!r) return; r.del=true; r.u=_bNow(); _bTouch(); renderBank(); }
+/* ══════════ 🧾 송금증 맞추기 (사장님 2026-12-12) ══════════
+   샵이 카톡으로 보낸 송금증 사진을 이 PC 안에서 읽어(사진은 어디에도 보내거나 저장하지 않음)
+   금액·날짜·받는 계좌를 통장 입금과 대조한다. 맞추기는 사람이 확인 단추를 눌러야만 된다.
+   자료: 'guide_bank_v1_slips' = [{id,shop,amount,date,time,acc,u,del}] — 본 자료와 키를 나눈 까닭: 열려 있던 옛 탭이 저장해도 안 지워지게.
+   맞춘 표시는 거래 쪽(tx.slip.id)에만 둔다 → 거래를 지우면 송금증은 저절로 「아직 안 들어옴」으로 돌아온다. */
+const SLIP_KEY = BANK_KEY+'_slips';   // 이름에 guide_bank_v1이 들어가야 두 사람만 보는 잠금이 걸린다
+let bankSlips = [], _bSlipFail = false, _bSlipBusy = '';
+const _bSlipImg = {};                 // 송금증 id → 사진 미리보기(이 창에서만)
+
+async function _bSlipRaw(){
+  await _ensureFreshToken();
+  const { data, error } = await sb.from('guide_data').select('data').eq('data_key', SLIP_KEY).maybeSingle();
+  if(error) throw error;
+  return data && Array.isArray(data.data) ? data.data : null;
+}
+async function _bSlipLoad(){
+  try{ bankSlips = (await _bSlipRaw())||[]; _bSlipFail=false; }
+  catch(e){ bankSlips=[]; _bSlipFail=true; }
+}
+// 서버 최신본과 병합해 저장. 실패하면 false(화면의 것은 그대로 남는다)
+async function _bSlipSave(){
+  if(_bSlipFail) return !bankSlips.length;
+  if(!bankSlips.length) return true;
+  let server; try{ server=await _bSlipRaw(); }catch(e){ return false; }
+  const merged=_bMergeList(server, bankSlips);
+  if(server && JSON.stringify(server)===JSON.stringify(merged)) return true;
+  if(server){ try{ await pushGuideBackup(SLIP_KEY, server); }catch(e){} }
+  if(!await syncToSupabase(SLIP_KEY, merged)) return false;
+  bankSlips=_bMergeList(merged, bankSlips);
+  return true;
+}
+
+/* ── 사진 글자에서 금액·날짜·계좌 찾기 ── */
+// 읽힌 날짜를 모두 돌려준다(많이 나온 순, 같으면 늦은 날 먼저 — 흐린 글씨는 11일을 1일로 읽기도 해서)
+function _bSlipDates(text){
+  const hit=new Map(), add=r=>{ if(r) hit.set(r,(hit.get(r)||0)+1); };
+  const EN=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  const TH=['มค','กพ','มีค','เมย','พค','มิย','กค','สค','กย','ตค','พย','ธค'];
+  const now=new Date(); now.setDate(now.getDate()+1);
+  const p=n=>String(n).padStart(2,'0'), max=`${now.getFullYear()}-${p(now.getMonth()+1)}-${p(now.getDate())}`;
+  const mk=(d,m,y)=>{
+    d=+d; m=+m; y=+y; if(y<100) y = y>=60 ? 2500+y : 2000+y; if(y>2400) y-=543;   // 태국 불기
+    if(!(m>=1&&m<=12&&d>=1&&d<=31)) return '';
+    const s=`${y}-${p(m)}-${p(d)}`; return s>=BANK_START && s<=max ? s : '';        // 잘못 읽은 해는 버린다
+  };
+  for(const m of text.matchAll(/(?<![\d\/-])(\d{1,2})[\/-](\d{1,2})[\/-](\d{4}|\d{2})(?![\d\/-])/g)) add(mk(m[1],m[2],m[3]));
+  for(const m of text.matchAll(/(?<!\d)(\d{1,2})\s*([A-Za-z]{3})[a-z]*\.?,?\s*(\d{4}|\d{2})(?!\d)/g)){ const i=EN.indexOf(m[2].toLowerCase()); add(i>=0?mk(m[1],i+1,m[3]):''); }
+  for(const m of text.matchAll(/(?<!\d)(\d{1,2})\s*([\u0E00-\u0E7F][\u0E00-\u0E7F.\s]{1,6}?)\s*(\d{4}|\d{2})(?!\d)/g)){ const i=TH.indexOf(m[2].replace(/[.\s]/g,'')); add(i>=0?mk(m[1],i+1,m[3]):''); }
+  return [...hit].sort((a,b)=>b[1]-a[1]||(a[0]<b[0]?1:-1)).map(x=>x[0]);
+}
+function _bSlipAmounts(text){
+  const lines=text.split('\n'), LAB=/amount|baht|thb|บาท|จ[ำํ]า?นวน/i, FEE=/fee|ค่าธรรม/i, m=new Map();
+  lines.forEach((ln,i)=>{
+    for(const x of ln.matchAll(/(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,7})\.(\d{2})(?![\d.])/g)){
+      const n=parseFloat(x[1].replace(/,/g,'')+'.'+x[2]); if(!n) continue;
+      const s=(LAB.test(ln)?3:0)+(LAB.test(lines[i-1]||'')?2:0)-(FEE.test(ln)&&!LAB.test(ln)?2:0)+1;
+      m.set(n,(m.get(n)||0)+s);
+    }
+  });
+  return [...m].sort((a,b)=>b[1]-a[1]||b[0]-a[0]).map(x=>x[0]);   // 그럴듯한 순서
+}
+function _bSlipAccs(text){
+  const full=[...text.matchAll(/(?<!\d)\d{3}[-~]\d[-~]\d{5}[-~]\d(?!\d)/g)].map(m=>m[0].replace(/~/g,'-'));
+  if(full.length) return {full};
+  const masked=[...text.matchAll(/(?<![A-Za-z0-9])[xX*]{1,3}(?:-?[xX*\d]){3,11}(?![A-Za-z0-9])/g)].map(m=>m[0].toLowerCase().replace(/\*/g,'x')).filter(s=>(s.match(/\d/g)||[]).length>=3);
+  return {masked};
+}
+function _bSlipParse(text){
+  const a=_bSlipAccs(text); let acc='';
+  if(a.full) acc=a.full[a.full.length-1];
+  else if(a.masked.length>=2) acc=a.masked[a.masked.length-1];   // 보낸 사람 → 받는 사람 순서
+  else if(a.masked.length===1 && _bLive(bankDB.accounts).some(x=>_bAccCheck(a.masked[0],x.no)==='ok')) acc=a.masked[0];   // 하나뿐이면 보낸 쪽일 수도 있어, 우리 계좌일 때만
+  const dates=_bSlipDates(text), t=text.match(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
+  return { amounts:_bSlipAmounts(text), dates, date:dates[0]||'', time:t?t[1].padStart(2,'0')+':'+t[2]:'', acc };
+}
+
+/* ── 받는 계좌 확인: 'ok' 맞음 / 'no' 다름 / 'unk' 비교할 수 없음 ──
+   송금증은 번호를 가려서 준다(x-3377, xxx-x-x7376-x). 뒤에서부터 자리를 맞춰 비교한다. */
+function _bAccCheck(slipAcc, ourNo){
+  const n=String(ourNo||'').replace(/\D/g,''), s=String(slipAcc||'').toLowerCase().replace(/[^x\d]/g,'');
+  const d=s.replace(/x/g,'');
+  if(d.length<3 || n.length<3) return 'unk';
+  if(n.length>=8){
+    const q=s.replace(/^x+/,''), tail=n.slice(-q.length);
+    if(q.length<=n.length && [...q].every((c,i)=>c==='x'||c===tail[i])) return 'ok';
+    if(d.length>=4 && n.includes(d)) return 'ok';   // 가린 글자 수를 잘못 읽은 경우
+    return 'no';
+  }
+  if(d.endsWith(n) && n.length>=4) return 'ok';
+  if(d.length>=8 && n.length>=4) return d.indexOf(n)>0 ? 'ok' : d.startsWith(n) ? 'unk' : 'no';   // 앞자리는 같은 지점이면 다 같아서 확인으로 치지 않는다
+  return 'unk';
+}
+function _bSlipTx(s){ return _bLive(bankDB.tx).find(t=>t.slip && t.slip.id===s.id); }
+function _bDayDiff(a,b){ return a&&b ? Math.round((Date.parse(b)-Date.parse(a))/864e5) : 0; }
+// 같은 금액의 입금 후보 — 계좌가 맞는 것, 날짜가 가까운 것 먼저
+function _bSlipCands(s){
+  if(!(s.amount>0)) return [];
+  const rank={ok:0,unk:1,no:2}, min=t=>{ const m=/^(\d+):(\d+)/.exec(t||''); return m?+m[1]*60+ +m[2]:null; };
+  return _bLive(bankDB.tx).filter(t=>Math.abs((t.credit||0)-s.amount)<0.005).map(t=>{
+    const a=bankDB.accounts.find(x=>x.id===t.acc), x=min(s.time), y=min(t.time);
+    return { t, acc:_bAccCheck(s.acc, a&&a.no), days:_bDayDiff(s.date,t.date), mins:x===null||y===null?9999:Math.abs(x-y), used:!!(t.slip&&t.slip.id!==s.id) };
+  }).sort((a,b)=>a.used-b.used || rank[a.acc]-rank[b.acc] || Math.abs(a.days)-Math.abs(b.days) || a.mins-b.mins);
+}
+
+/* ── 사진 읽기 ── */
+async function _bLoadOCR(){
+  if(!window.Tesseract) await new Promise((res,rej)=>{
+    const s=document.createElement('script');
+    s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    s.integrity='sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F'; s.crossOrigin='anonymous';
+    s.onload=res; s.onerror=()=>rej(new Error('lib')); document.head.appendChild(s);
+  });
+  return Tesseract.createWorker(['tha','eng'],1,{ workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js', corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1' });
+}
+async function _bOcrText(worker, img){
+  let out='';
+  for(const [w,psm] of [[1800,'11'],[1400,'11'],[1100,'3']]){   // 크기·방식을 바꿔 세 번 읽어 비교하면 흐린 사진도 더 잡힌다
+    const k=Math.min(w/img.width, 4000/img.height), c=document.createElement('canvas');
+    c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+    const g=c.getContext('2d'); g.imageSmoothingQuality='high'; g.filter='grayscale(1)'; g.drawImage(img,0,0,c.width,c.height);
+    await worker.setParameters({tessedit_pageseg_mode:psm});
+    out+=(await worker.recognize(c)).data.text+'\n';
+  }
+  return out;
+}
+function _bSlipSay(m){ _bSlipBusy=m; const e=document.getElementById('bankSlipBusy'); if(e) e.textContent=m; }
+async function bankSlipFiles(el){
+  const files=[...(el.files||[])].filter(f=>/^image\//.test(f.type)); el.value='';
+  if(_bSlipBusy) return;
+  if(!files.length){ showToast('사진 파일(JPG·PNG)을 선택해 주세요.', true); return; }
+  const shop=_bF.slipShop||'', msg=[]; let worker=null;
+  _bSlipSay('글자 읽기를 준비하는 중… (처음 한 번은 조금 걸립니다)');
+  try{
+    try{ worker=await _bLoadOCR(); }catch(e){ msg.push('❌ 글자 읽기 기능을 불러오지 못했습니다. 금액을 직접 입력해 주세요.'); }
+    for(let i=0;i<files.length;i++){
+      _bSlipSay(`사진 읽는 중… ${i+1}/${files.length}`);
+      const f=files[i], url=URL.createObjectURL(f), img=new Image(); img.src=url;
+      try{ await img.decode(); }catch(e){ msg.push(`❌ ${f.name}: 열 수 없는 사진입니다.`); URL.revokeObjectURL(url); continue; }
+      let r={amounts:[],date:'',time:'',acc:''};
+      if(worker){ try{ r=_bSlipParse(await _bOcrText(worker,img)); }catch(e){} }
+      _bSlipAdd(shop, r, url, f.name, img.width, msg);
+    }
+  } finally {
+    if(worker){ try{ await worker.terminate(); }catch(e){} }
+    _bSlipBusy=''; _bF.slipMsg=msg;
+    if(bankTab==='slip') renderBank();
+  }
+}
+function _bSlipAdd(shop, r, url, name, width, msg){
+  const s={id:_bId(), shop, amount:r.amounts[0]||0, date:r.date, time:r.time, acc:r.acc, u:_bNow()};
+  // 금액을 여럿 읽었으면(수수료·잘못 읽은 숫자) 통장에 실제로 들어온 금액을 먼저 쓴다
+  const pairs=r.amounts.flatMap(a=>(r.dates&&r.dates.length?r.dates:['']).map(d=>({amount:a,date:d})));
+  const near=n=>pairs.find(p=>_bSlipCands({...s,...p}).some(c=>!c.used && c.acc!=='no' && Math.abs(c.days)<=n));
+  const hit=near(0)||near(3); if(hit) Object.assign(s,hit);
+  if(s.amount && s.date && s.time && _bLive(bankSlips).some(x=>x.amount===s.amount&&x.date===s.date&&x.time===s.time&&x.acc===s.acc)){ msg.push(`${name}: 이미 올린 송금증이라 넣지 않았습니다.`); URL.revokeObjectURL(url); return; }
+  if(!s.amount) msg.push(`❌ ${name}: 금액을 읽지 못했습니다.${width<400?' 카톡 미리보기처럼 작은 사진입니다 — 크게 연 뒤 저장한 원본을 올려주세요.':' 사진을 보고 금액을 입력해 주세요.'}`);
+  bankSlips.push(s); _bSlipImg[s.id]=url; _bTouch();
+}
+
+/* ── 고치기·맞추기 ── */
+function _bSetSlip(id,k,v){
+  const s=bankSlips.find(x=>x.id===id); if(!s) return;
+  s[k]= k==='amount' ? _bNum(v) : String(v).trim(); s.u=_bNow(); _bTouch(); renderBank();
+}
+function _bDelSlip(id){
+  const s=bankSlips.find(x=>x.id===id); if(!s || !confirm('이 송금증을 목록에서 지울까요? (통장 거래는 그대로 남습니다)')) return;
+  const t=_bSlipTx(s); if(t){ t.slip=null; t.u=_bNow(); }
+  s.del=true; s.u=_bNow(); _bTouch(); renderBank();
+}
+function _bSlipOk(id, txId){
+  const s=bankSlips.find(x=>x.id===id), t=_bFindTx(txId); if(!s||!t||t.del) return;
+  if(!s.shop){ showToast('어느 샵 송금증인지 먼저 선택하세요.', true); return; }
+  const c=_bSlipCands(s).find(x=>x.t.id===txId);
+  if(!c || c.used || c.acc==='no'){ showToast('금액이나 계좌가 맞지 않아 맞출 수 없습니다.', true); return; }
+  const ask=[];
+  if(c.acc==='unk') ask.push('받는 계좌가 맞는지 확인하지 못했습니다.');
+  if(!s.date) ask.push('송금증 날짜가 비어 있습니다.');
+  else if(c.days<0||c.days>3) ask.push(`날짜가 다릅니다. (송금증 ${s.date} / 통장 ${t.date})`);
+  if(t.shop && t.shop!==s.shop) ask.push(`이 입금은 지금 「${BANK_SHOP_NAME[t.shop]||t.shop}」로 지정돼 있습니다.`);
+  if(ask.length && !confirm(ask.join('\n')+`\n\n${_bAccName(t.acc)} ${t.date} ${_bFmt(t.credit)} 입금을 「${BANK_SHOP_NAME[s.shop]}」로 맞출까요?`)) return;
+  t.shop=s.shop; t.slip={id:s.id}; t.u=_bNow(); _bTouch(); renderBank();
+}
+function _bSlipUndo(id){ const s=bankSlips.find(x=>x.id===id), t=s&&_bSlipTx(s); if(!t) return; t.slip=null; t.u=_bNow(); _bTouch(); renderBank(); }
+
+function _bSlipResult(s){
+  const line=(c,x)=>`<div style="color:${c};font-weight:700;">${x}</div>`, where=t=>`${_bEsc(_bAccName(t.acc))} ${_bEsc(t.date)}${t.time?' '+_bEsc(t.time):''} 입금 ${_bFmt(t.credit)}`;
+  const done=_bSlipTx(s);
+  if(done){
+    const a=bankDB.accounts.find(x=>x.id===done.acc), bad=Math.abs(done.credit-s.amount)>=0.005?'금액':_bAccCheck(s.acc,a&&a.no)==='no'?'계좌':'';
+    return line(bad?'#c0392b':'#16a34a', bad?`❌ 맞춘 뒤 ${bad}이(가) 달라졌습니다`:'✔ 맞춤')+`<div>${where(done)}</div><button onclick="_bSlipUndo('${s.id}')" style="border:none;background:none;color:#888;cursor:pointer;font-size:12px;padding:0;text-decoration:underline;">맞춤 취소</button>`;
+  }
+  if(!(s.amount>0)) return line('#c0392b','금액을 입력해 주세요');
+  const cs=_bSlipCands(s), free=cs.filter(c=>!c.used);
+  if(free.length) return free.slice(0,3).map(c=>{
+    const far=s.date&&(c.days<0||c.days>3);
+    const acc=c.acc==='ok'?'<b style="color:#16a34a;">✔ 계좌 맞음</b>':c.acc==='no'?'<b style="color:#c0392b;">❌ 받는 계좌가 다름</b>':`<b style="color:#b45309;">⚠ 계좌 확인 못함</b> <span style="color:#888;">${s.acc?'(⚙ 계좌·자동지정에 계좌번호 전체를 적으면 확인됩니다)':'(송금증의 받는 계좌를 입력해 주세요)'}</span>`;
+    return `<div style="margin-bottom:5px;">${where(c.t)}<br>${acc}${far?' · <b style="color:#c0392b;">날짜가 다름</b>':''}${c.acc==='no'?'':` <button onclick="_bSlipOk('${s.id}','${c.t.id}')" style="margin-left:6px;padding:4px 12px;border:none;border-radius:7px;background:${c.acc==='ok'&&!far?'#16a34a':'#b45309'};color:#fff;font-weight:700;cursor:pointer;">맞추기</button>`}</div>`;
+  }).join('');
+  if(cs.length) return line('#c0392b','같은 금액의 입금은 이미 다른 송금증과 맞춰져 있습니다');
+  const live=_bLive(bankDB.accounts), mine=live.filter(a=>_bAccCheck(s.acc,a.no)==='ok');
+  const last=mine.length?_bLive(bankDB.tx).filter(t=>t.acc===mine[0].id).map(t=>t.date).sort().pop():'';
+  return line('#b45309','아직 통장에 없음')+`<div style="color:#666;font-size:12px;">${mine.length?`✔ 우리 계좌 (${_bEsc(mine[0].name)}) · ${last?'가져온 마지막 거래 '+last:'가져온 거래 없음'}`:s.acc&&live.every(a=>_bAccCheck(s.acc,a.no)==='no')?'<b style="color:#c0392b;">❌ 받는 계좌가 등록된 우리 계좌가 아닙니다</b>':'⚠ 우리 계좌인지 확인하지 못했습니다'}</div>`;
+}
+function _bRenderSlip(){
+  const inp='padding:5px 7px;border:1px solid #ccd;border-radius:6px;font-size:13px;';
+  const shops=sel=>`<option value="">샵 선택</option>`+BANK_SHOPS.filter(x=>x[0]!=='etc').map(([k,n])=>`<option value="${k}"${k===sel?' selected':''}>${n}</option>`).join('');
+  const list=_bLive(bankSlips).map(s=>({s,done:!!_bSlipTx(s)})).sort((a,b)=>a.done-b.done||(b.s.date||'9').localeCompare(a.s.date||'9')||(b.s.time||'').localeCompare(a.s.time||''));
+  const wait=list.filter(x=>!x.done);
+  const rows=list.map(({s,done})=>{ const ro=done?'disabled':''; return `<tr${done?'':' style="background:#fffbf2;"'}>
+      <td>${_bSlipImg[s.id]?`<a href="${_bSlipImg[s.id]}" target="_blank" title="크게 보기"><img src="${_bSlipImg[s.id]}" style="width:64px;max-height:90px;object-fit:cover;border-radius:6px;display:block;"></a>`:''}</td>
+      <td><select ${ro} onchange="_bSetSlip('${s.id}','shop',this.value)" style="${inp}">${shops(s.shop)}</select></td>
+      <td><input ${ro} inputmode="decimal" value="${_bFmt(s.amount)}" onchange="_bSetSlip('${s.id}','amount',this.value)" style="${inp}width:100px;text-align:right;font-weight:700;"></td>
+      <td style="white-space:nowrap;"><input ${ro} type="date" value="${_bEsc(s.date)}" onchange="_bSetSlip('${s.id}','date',this.value)" style="${inp}"> <span style="color:#888;">${_bEsc(s.time)}</span></td>
+      <td><input ${ro} value="${_bEsc(s.acc)}" onchange="_bSetSlip('${s.id}','acc',this.value)" style="${inp}width:125px;"></td>
+      <td style="font-size:13px;min-width:270px;">${_bSlipResult(s)}</td>
+      <td><button onclick="_bDelSlip('${s.id}')" title="지우기" style="border:none;background:none;cursor:pointer;color:#bbb;">✕</button></td></tr>`; }).join('');
+  return `
+  ${_bSlipFail?'<div style="color:#c0392b;font-weight:700;margin-bottom:8px;">❌ 저장된 송금증을 서버에서 못 읽었습니다. 새로고침 후 다시 열어주세요. (지금 올리는 송금증은 저장되지 않습니다)</div>':''}
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#f6fafc;border:1px solid #d7e6ee;border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+    <select onchange="_bF.slipShop=this.value" style="${inp}">${shops(_bF.slipShop)}</select>
+    <input type="file" accept="image/*" multiple onchange="bankSlipFiles(this)" style="font-size:12px;">
+    <span id="bankSlipBusy" style="font-size:13px;font-weight:700;color:#1a6b8a;">${_bEsc(_bSlipBusy)}</span>
+    <div style="width:100%;font-size:11px;color:#888;">사진은 이 컴퓨터 안에서만 읽고 저장하지 않습니다. 읽은 금액을 사진과 비교해 주세요.</div>
+    ${(_bF.slipMsg||[]).map(x=>`<div style="width:100%;font-size:13px;font-weight:700;color:${x[0]==='❌'?'#c0392b':'#1a6b8a'};">${_bEsc(x)}</div>`).join('')}
+  </div>
+  ${wait.length?`<div style="font-size:13px;font-weight:700;color:#b45309;margin-bottom:6px;">맞추지 않은 송금증 ${wait.length}건 · ${_bFmt(wait.reduce((a,x)=>a+(x.s.amount||0),0))}฿</div>`:''}
+  <div style="overflow:auto;max-height:56vh;border:1px solid #e3e8ec;border-radius:8px;">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;" class="bank-tbl">
+      <thead><tr style="background:#f1f5f8;position:sticky;top:0;"><th>사진</th><th>샵</th><th>금액</th><th>송금일</th><th>받는 계좌</th><th>통장 확인</th><th></th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="7" style="text-align:center;color:#999;padding:24px;">샵을 선택하고 송금증 사진을 올려주세요.</td></tr>'}</tbody>
+    </table>
+  </div>`;
+}
+
 function _bApplyRules(){
   let n=0;
   _bLive(bankDB.tx).forEach(t=>{ if(t.credit>0 && !t.shop){ const s=_bAutoShop(t); if(s){ t.shop=s; t.u=_bNow(); n++; } } });
