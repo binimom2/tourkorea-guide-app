@@ -971,6 +971,7 @@
       <button class="logout-btn guide-only" id="btnNewReport" onclick="confirmReset()" style="background:rgba(40,168,122,0.7);margin-right:4px;">📝 새 보고서</button>
       <button class="logout-btn admin-only" id="btnVisitStats" onclick="openVisitStats()" style="background:rgba(124,58,237,0.45);margin-right:4px;">📊 방문집계</button>
       <button class="logout-btn admin-only" id="btnDailyLedger" onclick="openDailyLedger()" style="background:rgba(26,138,96,0.45);margin-right:4px;">📒 일계표</button>
+      <button class="logout-btn admin-only" id="btnBankMgr" onclick="openBankMgr()" style="background:rgba(14,116,144,0.45);margin-right:4px;">🏦 통장관리</button>
       <button class="logout-btn admin-only" id="btnMonthExcel" onclick="openMonthExcel()" style="background:rgba(232,135,42,0.35);margin-right:4px;">📥 다운로드</button>
       <button class="logout-btn admin-only" id="btnSettings" onclick="openSettings()" style="background:rgba(40,168,122,0.35);margin-right:4px;">⚙ 코드관리</button>
       <button class="logout-btn admin-only" id="btnUserMgr" onclick="openUserMgr()" style="background:rgba(91,124,250,0.35);margin-right:4px;">👥 계정관리</button>
@@ -1981,6 +1982,23 @@
   .dl-tbl tr.bl-row{cursor:pointer;}
   .dl-tbl tr.bl-row:hover td{background:#eef6fb;}
 </style>
+
+<!-- ═══ 🏦 통장관리 모달 (Admin) ═══ -->
+<div class="cfg-modal" id="bankModal">
+  <div class="cfg-box" style="width:1180px;max-width:97vw;max-height:94vh;">
+    <div class="cfg-head">
+      <span>🏦 통장관리 · 쇼핑 정산금 대사</span>
+      <span style="display:flex;gap:6px;align-items:center;">
+        <span id="bankDirtyNote" style="font-size:12px;font-weight:400;"></span>
+        <button id="bankSaveBtn" onclick="bankSave()" style="background:#1a6b8a;border:1px solid rgba(255,255,255,0.5);color:#fff;border-radius:6px;padding:4px 12px;cursor:pointer;font-size:13px;font-weight:700;">💾 저장</button>
+        <button onclick="closeBankMgr()" style="background:rgba(255,255,255,0.2);border:none;color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">✕ 닫기</button>
+      </span>
+    </div>
+    <div id="bankTabs" style="display:flex;gap:6px;padding:10px 16px 0;"></div>
+    <div class="cfg-body" id="bankBody"></div>
+  </div>
+</div>
+<style>.bank-tbl th,.bank-tbl td{padding:6px 8px;border-bottom:1px solid #eef1f4;text-align:left;vertical-align:middle;} .bank-tbl th{font-size:12px;color:#555;white-space:nowrap;}</style>
 
 <!-- ═══ 월별 엑셀 모달 ═══ -->
 <div class="cfg-modal" id="monthExcelModal">
@@ -5138,7 +5156,7 @@ async function pushGuideDailyBackup(key, serverVal){
 /* ── 버전 게이트: 오래 열어둔 구버전 탭이 최신 데이터를 통째로 덮어쓰는 것을 원천 차단 ──
    배포할 때마다 G_APP_VERSION을 올린다. 최신 탭이 서버에 자기 버전을 기록하고,
    그보다 낮은 탭은 저장 직전에 막혀 새로고침을 강제받는다. 유실의 근본 원인 차단. */
-const G_APP_VERSION = 20;   // 배포마다 +1 (구버전 탭 저장차단). v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
+const G_APP_VERSION = 21;   // 배포마다 +1 (구버전 탭 저장차단). v21: 🏦 통장관리(Admin) — 은행 내역 가져오기·샵 지정·샵별 대사(guide_bank_v1) / v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
 const G_VERSION_KEY = 'guide_app_version';
 async function _gVersionSync(){
   try{
@@ -8539,6 +8557,455 @@ async function downloadLedgerExcel() {
   const label = `${today.getFullYear()}${String(today.getMonth()+1).padStart(2,'0')}${String(today.getDate()).padStart(2,'0')}`;
   _xlSave(wb, `가이드별정산수첩_${label}.xlsx`);
   closeMonthExcel();
+}
+
+</script>
+<script>
+/* ══════════ 🏦 통장관리 (Admin 전용, 2026-12-12) ══════════
+   은행 거래내역(CSV·엑셀 붙여넣기)을 계좌별로 모으고, 입금마다 쇼핑샵을 지정해
+   정산서 쇼핑 커미션(받을 돈)과 실제 입금(받은 돈)을 샵별로 맞춘다.
+   자료: guide_data 'guide_bank_v1' = { accounts:[], tx:[], rules:[] }
+   저장 규칙: 덮어쓰기 금지 — 저장 직전 서버본을 다시 읽어 id별 병합(수정시각 u가 최신인 쪽), 저장 전 백업.
+   지우기는 del:true 표시(실제 삭제 안 함). */
+const BANK_KEY = 'guide_bank_v1';
+const BANK_SHOPS = [['jewell','지노잼'],['latex','GM라텍스'],['beomrung','범룽디'],['taiko','타이코'],['herb','허브'],['etc','쇼핑 외']];
+const BANK_SHOP_NAME = Object.fromEntries(BANK_SHOPS);
+// 적요·상세에 이 글자가 있으면 그 샵으로 자동 지정 (허브를 타이코보다 먼저: 「타이코허브」)
+const BANK_NAME_HINTS = [['herb',['허브']],['jewell',['지노잼','지노']],['latex',['라텍스']],['beomrung',['범룽디','범룽']],['taiko',['타이코']]];
+let bankDB = null, bankDirty = false, bankTab = 'tx';
+
+function _bEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function _bNum(v){ const n=parseFloat(String(v==null?'':v).replace(/[,\s฿₩]/g,'')); return isFinite(n)?n:0; }
+function _bFmt(n){ n=Math.round((n||0)*100)/100; return n ? n.toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:2}) : ''; }
+function _bFmt0(n){ n=Math.round(n||0); return n.toLocaleString('en-US'); }
+function _bNow(){ return Date.now(); }
+function _bId(){ return 'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
+function _bLive(arr){ return (arr||[]).filter(x=>!x.del); }
+function _bEmpty(){
+  return { accounts:[
+      {id:'acc_kp1',name:'카시콘 개인①',bank:'KBank',no:'',u:1},
+      {id:'acc_kp2',name:'카시콘 개인②',bank:'KBank',no:'',u:1},
+      {id:'acc_kc', name:'카시콘 법인', bank:'KBank',no:'',u:1},
+      {id:'acc_bbl',name:'방콕은행',   bank:'BBL',  no:'',u:1},
+    ], tx:[], rules:[
+      {id:'r_k0784170',kw:'K0784170',shop:'beomrung',u:1},
+      {id:'r_k0480361',kw:'K0480361',shop:'jewell',u:1},
+      {id:'r_k0973685',kw:'K0973685',shop:'latex',u:1},
+      {id:'r_k0784554',kw:'K0784554',shop:'latex',u:1},
+      {id:'r_k0976691',kw:'K0976691',shop:'latex',u:1},
+    ] };
+}
+function _bMergeList(a,b){
+  const m=new Map();
+  (a||[]).forEach(x=>{ if(x&&x.id) m.set(x.id,x); });
+  (b||[]).forEach(x=>{ if(!x||!x.id) return; const o=m.get(x.id); if(!o || (x.u||0)>=(o.u||0)) m.set(x.id,x); });
+  return [...m.values()];
+}
+function _bMerge(server, local){
+  server=server||{}; local=local||{};
+  return { accounts:_bMergeList(server.accounts,local.accounts), tx:_bMergeList(server.tx,local.tx), rules:_bMergeList(server.rules,local.rules) };
+}
+async function _bLoadRaw(){
+  await _ensureFreshToken();
+  const { data, error } = await sb.from('guide_data').select('data').eq('data_key', BANK_KEY).maybeSingle();
+  if (error) throw error;
+  return data ? data.data : null;
+}
+async function bankLoad(){
+  try{
+    const d = await _bLoadRaw();
+    bankDB = d ? _bMerge(_bEmpty(), d) : _bEmpty();
+    try{ localStorage.setItem(BANK_KEY, JSON.stringify(bankDB)); }catch(e){}
+    return true;
+  }catch(e){
+    try{ bankDB = JSON.parse(localStorage.getItem(BANK_KEY)||'null'); }catch(_){ bankDB=null; }
+    if(!bankDB) bankDB=_bEmpty();
+    showToast('⚠️ 통장 자료를 서버에서 못 읽었습니다. 저장은 막아둡니다 — 새로고침 후 다시 열어주세요.', true);
+    bankDB._loadFailed = true;
+    return false;
+  }
+}
+async function bankSave(){
+  if(!bankDB) return false;
+  if(bankDB._loadFailed){ showToast('❌ 서버 자료를 못 읽은 상태라 저장하지 않았습니다. 새로고침 후 다시 해주세요.', true); return false; }
+  if(!await _gVersionOK()) return false;
+  const btn=document.getElementById('bankSaveBtn'); if(btn){ btn.disabled=true; btn.textContent='저장 중…'; }
+  try{
+    let server;
+    try{ server = await _bLoadRaw(); }
+    catch(e){ showToast('❌ 서버 최신본을 못 읽어 저장을 멈췄습니다(덮어쓰기 방지). 잠시 뒤 다시 저장하세요.', true); return false; }
+    const merged = _bMerge(server, bankDB);
+    if(server){ try{ await pushGuideBackup(BANK_KEY, server); }catch(e){} }
+    const ok = await syncToSupabase(BANK_KEY, merged);
+    if(ok){
+      bankDB = merged; bankDirty=false;
+      try{ localStorage.setItem(BANK_KEY, JSON.stringify(bankDB)); }catch(e){}
+      showToast('✅ 통장 자료 저장 완료');
+      renderBank();
+    }
+    return ok;
+  } finally {
+    if(btn){ btn.disabled=false; btn.textContent='💾 저장'; }
+    _bDirtyUI();
+  }
+}
+function _bTouch(){ bankDirty=true; _bDirtyUI(); }
+function _bDirtyUI(){ const b=document.getElementById('bankSaveBtn'); if(b) b.style.background = bankDirty ? '#dc2626' : '#1a6b8a'; const n=document.getElementById('bankDirtyNote'); if(n) n.textContent = bankDirty ? '저장 안 한 변경 있음' : ''; }
+
+async function openBankMgr(){
+  document.getElementById('bankModal').style.display='flex';
+  document.getElementById('bankBody').innerHTML='<div style="padding:30px;text-align:center;color:#888;">불러오는 중…</div>';
+  await bankLoad();
+  try{ await loadSubmissions(); }catch(e){}
+  bankDirty=false;
+  renderBank();
+}
+function closeBankMgr(){
+  if(bankDirty && !confirm('저장하지 않은 변경이 있습니다. 닫을까요?\n(닫으면 변경 내용이 사라집니다)')) return;
+  bankDirty=false;
+  document.getElementById('bankModal').style.display='none';
+}
+function switchBankTab(t){ bankTab=t; renderBank(); }
+
+/* ── 자동 샵 지정 ── */
+function _bAutoShop(t){
+  const hay=((t.memo||'')+' '+(t.detail||'')+' '+(t.desc||'')).toLowerCase();
+  for(const r of _bLive(bankDB.rules)){ const k=(r.kw||'').trim().toLowerCase(); if(k && hay.includes(k)) return r.shop; }
+  const named=hay;
+  for(const [shop,words] of BANK_NAME_HINTS){ if(words.some(w=>named.includes(w.toLowerCase()))) return shop; }
+  return '';
+}
+
+/* ── 가져오기: CSV 파일 / 엑셀·표 붙여넣기 ── */
+function _bSplitLine(line, delim){
+  if(delim==='\t') return line.split('\t').map(s=>s.trim());
+  const out=[]; let cur='', q=false;
+  for(let i=0;i<line.length;i++){
+    const c=line[i];
+    if(q){ if(c==='"'){ if(line[i+1]==='"'){cur+='"';i++;} else q=false; } else cur+=c; }
+    else if(c==='"') q=true;
+    else if(c===delim){ out.push(cur.trim()); cur=''; }
+    else cur+=c;
+  }
+  out.push(cur.trim()); return out;
+}
+const _B_MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+function _bParseDate(s){
+  s=String(s||'').trim(); if(!s) return null;
+  let m, y, mo, d, time='';
+  const tm=s.match(/(\d{1,2}):(\d{2})(?::\d{2})?/); if(tm) time=tm[1].padStart(2,'0')+':'+tm[2];
+  if((m=s.match(/(\d{4})[-.\/](\d{1,2})[-.\/](\d{1,2})/))){ y=+m[1]; mo=+m[2]; d=+m[3]; }
+  else if((m=s.match(/(\d{1,2})[\s-]([A-Za-z]{3})[A-Za-z]*[\s-](\d{2,4})/))){ d=+m[1]; mo=_B_MON[m[2].toLowerCase()]; y=+m[3]; }
+  else if((m=s.match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/))){ d=+m[1]; mo=+m[2]; y=+m[3]; }
+  else return null;
+  if(y<100) y+= (y>50?2500:2000);      // 2자리: 69 → 2569(불기), 26 → 2026
+  if(y>2400) y-=543;                   // 불기 → 서기
+  if(!mo||mo>12||!d||d>31) return null;
+  return { date:`${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`, time };
+}
+function _bColMap(head){
+  const h=head.map(x=>String(x||'').toLowerCase().replace(/\s+/g,''));
+  const find=(re)=>h.findIndex(x=>re.test(x));
+  return {
+    date: find(/^(date|transactiondate|วันที่|날짜|거래일|거래일시|거래일자)/),
+    time: find(/^(time|เวลา|시간|거래시간)$/),
+    debit: find(/(debit|withdraw|ถอน|출금|찾으신)/),
+    credit: find(/(credit|deposit|ฝาก|입금|맡기신)/),
+    balance: find(/(balance|คงเหลือ|잔액)/),
+    channel: find(/(channel|ช่องทาง|채널|거래점|취급점)/),
+    desc: find(/^(description|transaction|รายการ|적요|기재내용|거래내용|내용|구분)/),
+    detail: find(/(detail|รายละเอียด|reference|ref|메모|비고|상세)/),
+  };
+}
+function _bParseText(text){
+  const lines=String(text||'').replace(/\r/g,'').split('\n').filter(l=>l.trim());
+  if(!lines.length) return [];
+  const nT=lines.filter(l=>l.split('\t').length>=4).length, nC=lines.filter(l=>l.split(',').length>=4).length;
+  const delim = (nT>0 && nT>=nC) ? '\t' : ',';   // 엑셀 붙여넣기(탭)는 금액에 쉼표가 있어도 탭으로
+  const rows=lines.map(l=>_bSplitLine(l,delim));
+  const out=[];
+  // ① 머리줄(Date/출금/입금 …)이 있는 형식
+  const hi=rows.findIndex(r=>{ const m=_bColMap(r); return m.date>=0 && (m.debit>=0||m.credit>=0); });
+  if(hi>=0){
+    const m=_bColMap(rows[hi]);
+    for(const r of rows.slice(hi+1)){
+      const dt=_bParseDate(r[m.date] + (m.time>=0 ? ' '+(r[m.time]||'') : '')); if(!dt) continue;
+      const debit=m.debit>=0?_bNum(r[m.debit]):0, credit=m.credit>=0?_bNum(r[m.credit]):0;
+      if(!debit && !credit) continue;
+      out.push({ date:dt.date, time:dt.time, debit, credit, balance:m.balance>=0?_bNum(r[m.balance]):0,
+        desc:m.desc>=0?(r[m.desc]||''):'', channel:m.channel>=0?(r[m.channel]||''):'', detail:m.detail>=0?(r[m.detail]||''):'', memo:'' });
+    }
+    return out;
+  }
+  // ② 머리줄 없는 장부 붙여넣기: 날짜 | 출금 | 입금 | 잔액 | 잔액 | 적요 | 채널 | 상세
+  for(const r of rows){
+    const dt=_bParseDate(r[0]); if(!dt) continue;
+    const debit=_bNum(r[1]), credit=_bNum(r[2]); if(!debit && !credit) continue;
+    const memo=(r[5]||'').trim();
+    out.push({ date:dt.date, time:dt.time, debit, credit, balance:_bNum(r[3]),
+      memo: /\((샵확인|용도확인)\)$/.test(memo) ? '' : memo, channel:r[6]||'', detail:r[7]||'', desc:'' });
+  }
+  return out;
+}
+function _bTxKey(acc,t){ return [acc,t.date,t.time||'',Math.round(t.debit*100),Math.round(t.credit*100),Math.round(t.balance*100)].join('|'); }
+async function bankImport(){
+  const acc=document.getElementById('bankImpAcc').value;
+  if(!acc){ showToast('어느 계좌 내역인지 먼저 선택하세요.', true); return; }
+  const fileEl=document.getElementById('bankImpFile');
+  let text=document.getElementById('bankImpText').value;
+  if(fileEl.files && fileEl.files[0]){
+    const f=fileEl.files[0];
+    const buf=await f.arrayBuffer();
+    text=new TextDecoder('utf-8').decode(buf);
+    if(text.includes('�')){ try{ text=new TextDecoder('windows-874').decode(buf); }catch(e){} }   // 태국 은행 옛 인코딩
+    if(text.includes('�')){ try{ text=new TextDecoder('euc-kr').decode(buf); }catch(e){} }       // 한국 은행
+  }
+  const parsed=_bParseText(text);
+  if(!parsed.length){ showToast('읽을 수 있는 거래가 없습니다. 은행 CSV 또는 엑셀에서 복사한 표를 넣어주세요.', true); return; }
+  const have=new Set(_bLive(bankDB.tx).map(t=>t.key));
+  let added=0, skipped=0, auto=0;
+  for(const p of parsed){
+    const key=_bTxKey(acc,p);
+    if(have.has(key)){ skipped++; continue; }
+    have.add(key);
+    const t=Object.assign({id:_bId(), key, acc, shop:'', u:_bNow()}, p);
+    if(t.credit>0){ t.shop=_bAutoShop(t); if(t.shop) auto++; }
+    bankDB.tx.push(t); added++;
+  }
+  fileEl.value=''; document.getElementById('bankImpText').value='';
+  _bF.imp=true;
+  if(added) _bTouch();
+  showToast(`가져오기: 새 거래 ${added}건 (샵 자동지정 ${auto}건)${skipped?`, 이미 있는 ${skipped}건 건너뜀`:''} — 💾 저장을 눌러야 서버에 남습니다.`);
+  renderBank();
+}
+
+/* ── 화면 ── */
+function _bAccName(id){ const a=(bankDB.accounts||[]).find(x=>x.id===id); return a ? a.name : '(삭제된 계좌)'; }
+function _bAccOptions(sel, withAll){
+  return (withAll?`<option value="">전체 계좌</option>`:`<option value="">— 계좌 선택 —</option>`) +
+    _bLive(bankDB.accounts).map(a=>`<option value="${_bEsc(a.id)}"${a.id===sel?' selected':''}>${_bEsc(a.name)}</option>`).join('');
+}
+function _bShopOptions(sel){
+  return `<option value="">미지정</option>` + BANK_SHOPS.map(([k,n])=>`<option value="${k}"${k===sel?' selected':''}>${n}</option>`).join('');
+}
+const _bF = { acc:'', from:'', to:'', shop:'', onlyIn:true, imp:false };
+function _bMonthDefault(){
+  if(!_bF.from){ const d=new Date(); d.setMonth(d.getMonth()-2); _bF.from=d.toISOString().slice(0,7); }
+  if(!_bF.to){ _bF.to=new Date().toISOString().slice(0,7); }
+}
+function renderBank(){
+  if(!bankDB) return;
+  _bMonthDefault();
+  const tabs=[['tx','📄 입출금 내역'],['rec','🧾 샵별 대사'],['cfg','⚙ 계좌·자동지정']];
+  document.getElementById('bankTabs').innerHTML = tabs.map(([k,n])=>
+    `<button onclick="switchBankTab('${k}')" style="padding:7px 14px;border:none;border-radius:8px;cursor:pointer;font-weight:700;font-size:13px;${bankTab===k?'background:#1a6b8a;color:#fff;':'background:#eef2f5;color:#333;'}">${n}</button>`).join('');
+  const body=document.getElementById('bankBody');
+  if(bankTab==='tx') body.innerHTML=_bRenderTx();
+  else if(bankTab==='rec') body.innerHTML=_bRenderRec();
+  else body.innerHTML=_bRenderCfg();
+  _bDirtyUI();
+}
+function _bFilterSet(k,v){ _bF[k]=v; renderBank(); }
+function _bFilteredTx(){
+  return _bLive(bankDB.tx).filter(t=>{
+    if(_bF.acc && t.acc!==_bF.acc) return false;
+    const ym=(t.date||'').slice(0,7);
+    if(_bF.from && ym<_bF.from) return false;
+    if(_bF.to && ym>_bF.to) return false;
+    if(_bF.onlyIn && !(t.credit>0)) return false;
+    if(_bF.shop==='none'){ if(t.shop || !(t.credit>0)) return false; }
+    else if(_bF.shop && t.shop!==_bF.shop) return false;
+    return true;
+  }).sort((a,b)=>(a.date+(a.time||'')).localeCompare(b.date+(b.time||'')) || (a.balance-b.balance));
+}
+function _bRenderTx(){
+  const list=_bFilteredTx();
+  const unassigned=_bLive(bankDB.tx).filter(t=>t.credit>0 && !t.shop).length;
+  let sIn=0,sOut=0; list.forEach(t=>{ sIn+=t.credit; sOut+=t.debit; });
+  const inp='padding:5px 7px;border:1px solid #ccd;border-radius:6px;font-size:13px;';
+  const rows=list.map(t=>`<tr${t.credit>0&&!t.shop?' style="background:#fff7e6;"':''}>
+      <td>${_bEsc(_bAccName(t.acc))}</td>
+      <td style="white-space:nowrap;">${_bEsc(t.date)}${t.time?' <span style="color:#999;">'+_bEsc(t.time)+'</span>':''}</td>
+      <td style="text-align:right;color:#c0392b;">${_bFmt(t.debit)}</td>
+      <td style="text-align:right;color:#1a6b8a;font-weight:700;">${_bFmt(t.credit)}</td>
+      <td style="text-align:right;color:#888;">${_bFmt(t.balance)}</td>
+      <td>${t.credit>0?`<select onchange="_bSetTx('${t.id}','shop',this.value)" style="${inp}">${_bShopOptions(t.shop)}</select>`:''}</td>
+      <td><input value="${_bEsc(t.memo)}" onchange="_bSetTx('${t.id}','memo',this.value)" style="${inp}width:150px;"></td>
+      <td style="font-size:11px;color:#666;max-width:220px;">${_bEsc([t.desc,t.channel,t.detail].filter(Boolean).join(' · '))}</td>
+      <td><button onclick="_bDelTx('${t.id}')" title="이 줄 지우기" style="border:none;background:none;cursor:pointer;color:#bbb;">✕</button></td>
+    </tr>`).join('');
+  return `
+  <details style="margin-bottom:10px;background:#f6fafc;border:1px solid #d7e6ee;border-radius:10px;padding:8px 12px;" ontoggle="_bF.imp=this.open" ${(_bF.imp||!_bLive(bankDB.tx).length)?'open':''}>
+    <summary style="cursor:pointer;font-weight:700;color:#1a6b8a;">⬆ 은행 내역 가져오기</summary>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
+      <select id="bankImpAcc" style="${inp}">${_bAccOptions(_bF.acc,false)}</select>
+      <input type="file" id="bankImpFile" accept=".csv,.txt,.tsv" style="font-size:12px;">
+      <button onclick="bankImport()" style="padding:7px 14px;background:#1a6b8a;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;">가져오기</button>
+    </div>
+    <textarea id="bankImpText" placeholder="또는 엑셀·은행 화면에서 표를 복사해 여기에 붙여넣기" style="width:100%;height:70px;margin-top:8px;${inp}font-family:inherit;"></textarea>
+    <div style="font-size:11px;color:#888;margin-top:4px;">같은 거래는 두 번 들어가지 않습니다. 적요에 샵 이름이나 등록한 Ref Code가 있으면 샵이 자동으로 지정됩니다.</div>
+  </details>
+  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">
+    <select onchange="_bFilterSet('acc',this.value)" style="${inp}">${_bAccOptions(_bF.acc,true)}</select>
+    <input type="month" value="${_bF.from}" onchange="_bFilterSet('from',this.value)" style="${inp}">
+    <span style="color:#888;">~</span>
+    <input type="month" value="${_bF.to}" onchange="_bFilterSet('to',this.value)" style="${inp}">
+    <select onchange="_bFilterSet('shop',this.value)" style="${inp}">
+      <option value="">전체 샵</option>
+      <option value="none"${_bF.shop==='none'?' selected':''}>⚠ 미지정 입금</option>
+      ${BANK_SHOPS.map(([k,n])=>`<option value="${k}"${_bF.shop===k?' selected':''}>${n}</option>`).join('')}
+    </select>
+    <label style="font-size:13px;"><input type="checkbox" ${_bF.onlyIn?'checked':''} onchange="_bFilterSet('onlyIn',this.checked)"> 입금만</label>
+    ${unassigned?`<span style="margin-left:auto;font-size:12px;color:#b45309;font-weight:700;">⚠ 샵 미지정 입금 ${unassigned}건</span>`:''}
+  </div>
+  <div style="overflow:auto;max-height:52vh;border:1px solid #e3e8ec;border-radius:8px;">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;" class="bank-tbl">
+      <thead><tr style="background:#f1f5f8;position:sticky;top:0;">
+        <th>계좌</th><th>날짜</th><th style="text-align:right;">출금</th><th style="text-align:right;">입금</th><th style="text-align:right;">잔액</th><th>샵</th><th>적요</th><th>상세</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="9" style="text-align:center;color:#999;padding:24px;">해당 조건의 거래가 없습니다.</td></tr>'}</tbody>
+      <tfoot><tr style="background:#fff3cd;font-weight:700;"><td colspan="2">합계 ${list.length}건</td>
+        <td style="text-align:right;color:#c0392b;">${_bFmt(sOut)}</td><td style="text-align:right;color:#1a6b8a;">${_bFmt(sIn)}</td><td colspan="5"></td></tr></tfoot>
+    </table>
+  </div>`;
+}
+function _bFindTx(id){ return bankDB.tx.find(x=>x.id===id); }
+function _bSetTx(id,k,v){ const t=_bFindTx(id); if(!t) return; t[k]=v; t.u=_bNow(); _bTouch(); if(k==='shop') renderBank(); }
+function _bDelTx(id){ const t=_bFindTx(id); if(!t) return; if(!confirm(`${t.date} ${_bFmt(t.credit||t.debit)} 거래를 지울까요?\n(잘못 가져온 줄만 지우세요. 저장해야 반영됩니다.)`)) return; t.del=true; t.u=_bNow(); _bTouch(); renderBank(); }
+
+/* ── 샵별 대사: 정산서 쇼핑 커미션(받을 돈) vs 통장 입금(받은 돈) ── */
+function _bExpectedByMonth(){
+  // 정산완료(settled)된 제출본만 — 쇼핑매출 다운로드와 같은 기준(중복 방지)
+  const res={}; // { 'YYYY-MM': { shop: {com,kb} } }
+  (submissionsDB||[]).forEach(s=>{
+    if(!s.settled || !s.settleCode || s.settleCode.length<4) return;
+    const ym='20'+s.settleCode.slice(0,2)+'-'+s.settleCode.slice(2,4);
+    const sh=(s.fullData&&s.fullData.shopping)||{};
+    SHOP_KEYS.forEach(ck=>{
+      const chk=s.fullData&&s.fullData.fields ? s.fullData.fields['_chk_'+ck] : undefined;
+      if(chk===false) return;
+      (sh[ck]||[]).forEach(item=>{
+        const sale=_bNum(item.sale), type=(item.type||'').trim();
+        const fk=fixedKbPct(ck,type);
+        const com=_bNum(item.commission);
+        const kb = fk!==null ? Math.round(sale*fk/100*10)/10 : _bNum(item.kbCom);
+        if(!com && !kb) return;
+        res[ym]=res[ym]||{}; res[ym][ck]=res[ym][ck]||{com:0,kb:0};
+        res[ym][ck].com+=com; res[ym][ck].kb+=kb;
+      });
+    });
+  });
+  return res;
+}
+function _bReceivedByMonth(){
+  const res={};
+  _bLive(bankDB.tx).forEach(t=>{
+    if(!(t.credit>0) || !t.shop || t.shop==='etc') return;
+    const ym=(t.date||'').slice(0,7);
+    res[ym]=res[ym]||{}; res[ym][t.shop]=(res[ym][t.shop]||0)+t.credit;
+  });
+  return res;
+}
+function _bRenderRec(){
+  const exp=_bExpectedByMonth(), rec=_bReceivedByMonth();
+  const months=[...new Set([...Object.keys(exp),...Object.keys(rec)])].filter(m=>(!_bF.from||m>=_bF.from)&&(!_bF.to||m<=_bF.to)).sort();
+  const inp='padding:5px 7px;border:1px solid #ccd;border-radius:6px;font-size:13px;';
+  const tot={};
+  SHOP_KEYS.forEach(k=>tot[k]={com:0,kb:0,rec:0});
+  const monthRows=months.map(m=>{
+    const cells=SHOP_KEYS.map(k=>{
+      const e=(exp[m]&&exp[m][k])||{com:0,kb:0}, r=(rec[m]&&rec[m][k])||0;
+      tot[k].com+=e.com; tot[k].kb+=e.kb; tot[k].rec+=r;
+      const want=e.com+e.kb, diff=r-want;
+      if(!want && !r) return `<td style="color:#ccc;text-align:center;">–</td>`;
+      return `<td style="text-align:right;line-height:1.35;">
+        <div style="color:#555;">받을 ${_bFmt0(want)}</div>
+        <div style="color:#1a6b8a;font-weight:700;">입금 ${_bFmt0(r)}</div>
+        <div style="color:${Math.abs(diff)<1?'#16a34a':(diff<0?'#c0392b':'#7c3aed')};font-size:12px;">${Math.abs(diff)<1?'✔ 일치':(diff<0?'부족 '+_bFmt0(-diff):'초과 '+_bFmt0(diff))}</div></td>`;
+    }).join('');
+    return `<tr><td style="font-weight:700;white-space:nowrap;">${m.replace('-','년 ')}월</td>${cells}</tr>`;
+  }).join('');
+  const sumCards=SHOP_KEYS.map(k=>{
+    const t=tot[k], want=t.com+t.kb, diff=t.rec-want;
+    return `<div style="flex:1;min-width:150px;border:1px solid #e3e8ec;border-radius:10px;padding:10px 12px;">
+      <div style="font-weight:800;margin-bottom:4px;">${_bEsc(SHOP_LABEL_MAP[k]||k)}</div>
+      <div style="font-size:12px;color:#666;">커미션 ${_bFmt0(t.com)} + KB ${_bFmt0(t.kb)}</div>
+      <div style="font-size:13px;">받을 돈 <b>${_bFmt0(want)}</b></div>
+      <div style="font-size:13px;color:#1a6b8a;">입금 <b>${_bFmt0(t.rec)}</b></div>
+      <div style="font-size:14px;font-weight:800;color:${Math.abs(diff)<1?'#16a34a':(diff<0?'#c0392b':'#7c3aed')};">${Math.abs(diff)<1?'✔ 일치':(diff<0?'미수 '+_bFmt0(-diff):'초과 '+_bFmt0(diff))}</div>
+    </div>`;
+  }).join('');
+  const unassigned=_bLive(bankDB.tx).filter(t=>t.credit>0 && !t.shop);
+  const unSum=unassigned.reduce((s,t)=>s+t.credit,0);
+  return `
+  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;">
+    <span style="font-size:13px;font-weight:700;">기간</span>
+    <input type="month" value="${_bF.from}" onchange="_bFilterSet('from',this.value)" style="${inp}">
+    <span style="color:#888;">~</span>
+    <input type="month" value="${_bF.to}" onchange="_bFilterSet('to',this.value)" style="${inp}">
+    <span style="font-size:11px;color:#888;">받을 돈 = 정산완료된 정산서의 쇼핑 커미션+KB (정산코드 월 기준) · 입금 = 통장에서 그 샵으로 지정한 입금 (입금일 월 기준)</span>
+  </div>
+  ${unassigned.length?`<div onclick="_bF.shop='none';_bF.onlyIn=true;switchBankTab('tx')" style="cursor:pointer;background:#fff7e6;border:1px solid #f5c26b;color:#92400e;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px;">⚠ 샵을 지정하지 않은 입금 ${unassigned.length}건 (${_bFmt0(unSum)}฿)이 있어 대사에서 빠져 있습니다 — 눌러서 지정하기</div>`:''}
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">${sumCards}</div>
+  <div style="font-size:11px;color:#888;margin-bottom:6px;">샵 입금은 보통 행사 뒤 며칠~다음 달에 들어오므로 월별로는 차이가 날 수 있습니다. 위의 기간 합계를 기준으로 보세요.</div>
+  <div style="overflow:auto;max-height:44vh;border:1px solid #e3e8ec;border-radius:8px;">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;" class="bank-tbl">
+      <thead><tr style="background:#f1f5f8;position:sticky;top:0;"><th>월</th>${SHOP_KEYS.map(k=>`<th>${_bEsc(SHOP_LABEL_MAP[k]||k)}</th>`).join('')}</tr></thead>
+      <tbody>${monthRows || `<tr><td colspan="${SHOP_KEYS.length+1}" style="text-align:center;color:#999;padding:24px;">해당 기간 자료가 없습니다.</td></tr>`}</tbody>
+    </table>
+  </div>`;
+}
+
+/* ── 계좌·자동지정 규칙 ── */
+function _bRenderCfg(){
+  const inp='padding:5px 7px;border:1px solid #ccd;border-radius:6px;font-size:13px;';
+  const accRows=_bLive(bankDB.accounts).map(a=>{
+    const n=_bLive(bankDB.tx).filter(t=>t.acc===a.id).length;
+    return `<tr>
+      <td><input value="${_bEsc(a.name)}" onchange="_bSetAcc('${a.id}','name',this.value)" style="${inp}width:140px;"></td>
+      <td><input value="${_bEsc(a.bank)}" onchange="_bSetAcc('${a.id}','bank',this.value)" style="${inp}width:90px;"></td>
+      <td><input value="${_bEsc(a.no)}" onchange="_bSetAcc('${a.id}','no',this.value)" placeholder="끝 4자리" style="${inp}width:90px;"></td>
+      <td style="color:#888;font-size:12px;">거래 ${n}건</td>
+      <td><button onclick="_bDelAcc('${a.id}')" style="border:none;background:none;cursor:pointer;color:#bbb;">✕</button></td></tr>`;
+  }).join('');
+  const ruleRows=_bLive(bankDB.rules).map(r=>`<tr>
+      <td><input value="${_bEsc(r.kw)}" onchange="_bSetRule('${r.id}','kw',this.value)" style="${inp}width:180px;"></td>
+      <td><select onchange="_bSetRule('${r.id}','shop',this.value)" style="${inp}">${BANK_SHOPS.map(([k,n])=>`<option value="${k}"${k===r.shop?' selected':''}>${n}</option>`).join('')}</select></td>
+      <td><button onclick="_bDelRule('${r.id}')" style="border:none;background:none;cursor:pointer;color:#bbb;">✕</button></td></tr>`).join('');
+  return `
+  <div style="display:flex;flex-wrap:wrap;gap:16px;">
+    <div style="flex:1;min-width:320px;">
+      <div style="font-weight:800;margin-bottom:6px;">🏦 계좌</div>
+      <table class="bank-tbl" style="border-collapse:collapse;font-size:13px;"><thead><tr><th>이름</th><th>은행</th><th>계좌번호</th><th></th><th></th></tr></thead><tbody>${accRows}</tbody></table>
+      <button onclick="_bAddAcc()" class="btn-add" style="margin-top:6px;">＋ 계좌 추가</button>
+    </div>
+    <div style="flex:1;min-width:320px;">
+      <div style="font-weight:800;margin-bottom:6px;">🔎 자동지정 규칙</div>
+      <div style="font-size:12px;color:#666;margin-bottom:6px;">입금 적요·상세에 이 글자가 들어 있으면 그 샵으로 지정합니다 (예: Ref Code, 입금자 이름). 샵 이름(지노잼·라텍스·범룽디·타이코·허브)은 규칙 없이도 자동 인식합니다.</div>
+      <table class="bank-tbl" style="border-collapse:collapse;font-size:13px;"><thead><tr><th>포함 글자</th><th>샵</th><th></th></tr></thead><tbody>${ruleRows}</tbody></table>
+      <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+        <button onclick="_bAddRule()" class="btn-add">＋ 규칙 추가</button>
+        <button onclick="_bApplyRules()" class="btn-add" style="background:#eef6ff;">미지정 입금에 규칙 다시 적용</button>
+      </div>
+    </div>
+  </div>`;
+}
+function _bSetAcc(id,k,v){ const a=bankDB.accounts.find(x=>x.id===id); if(!a) return; a[k]=v; a.u=_bNow(); _bTouch(); }
+function _bAddAcc(){ bankDB.accounts.push({id:_bId(),name:'새 계좌',bank:'',no:'',u:_bNow()}); _bTouch(); renderBank(); }
+function _bDelAcc(id){
+  const n=_bLive(bankDB.tx).filter(t=>t.acc===id).length;
+  if(n){ showToast(`이 계좌에 거래 ${n}건이 있어 지울 수 없습니다.`, true); return; }
+  const a=bankDB.accounts.find(x=>x.id===id); if(!a||!confirm(`「${a.name}」 계좌를 지울까요?`)) return;
+  a.del=true; a.u=_bNow(); _bTouch(); renderBank();
+}
+function _bSetRule(id,k,v){ const r=bankDB.rules.find(x=>x.id===id); if(!r) return; r[k]=v; r.u=_bNow(); _bTouch(); }
+function _bAddRule(){ bankDB.rules.push({id:_bId(),kw:'',shop:'jewell',u:_bNow()}); _bTouch(); renderBank(); }
+function _bDelRule(id){ const r=bankDB.rules.find(x=>x.id===id); if(!r) return; r.del=true; r.u=_bNow(); _bTouch(); renderBank(); }
+function _bApplyRules(){
+  let n=0;
+  _bLive(bankDB.tx).forEach(t=>{ if(t.credit>0 && !t.shop){ const s=_bAutoShop(t); if(s){ t.shop=s; t.u=_bNow(); n++; } } });
+  if(n) _bTouch();
+  showToast(n?`미지정 입금 ${n}건에 샵을 지정했습니다 — 💾 저장하세요.`:'새로 지정된 입금이 없습니다.');
+  renderBank();
 }
 
 </script>
