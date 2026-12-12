@@ -1102,6 +1102,8 @@
       <div class="expense-list" id="main-list"></div>
       <div id="main-add-btn-wrap">
         <button class="btn-add" onclick="addExpenseRow('main')">＋ 항목 추가</button>
+        <button class="btn-add" onclick="openTrvPay()" style="margin-top:6px;">⬇ Travel 지불 가져오기</button>
+        <div id="trvPayBox" class="adv-match"></div>
       </div>
       <div class="total-row"><span>합계</span><span id="main-total">฿0</span></div>
     </div>
@@ -6636,6 +6638,7 @@ async function _submitToAdminRun() {
    Travel 선지불은 주말 등에 늦게 입력되기도 해서, Travel 쪽이 적으면 오류(❌)가 아니라 「Travel 미입력」(⚠)으로 알린다.
    Travel 예약 전체는 커서(전송량) 필요한 것만 추려 두고, 바뀐 경우에만 10분에 한 번까지 다시 받는다. */
 const ADV_KEY = 'guide_trv_adv';
+let _advPay = null;   // 회사지불 목록(예약코드 → 지불들). 커서 이 창의 메모리에만 둔다
 let _advData = null, _advState = '', _advBusy = null;   // _advData: {at, t, list:[{code,g:[가이드],items:[{n,d,a}],fx}]}
 const _advNum = v => parseFloat(String(v==null?'':v).replace(/,/g,''))||0;
 function _advPick(list){
@@ -6650,17 +6653,17 @@ function _advLoad(force){
   if (!_advBusy) _advBusy = _advLoadRun(force).finally(()=>{ _advBusy=null; });
   return _advBusy;
 }
-async function _advLoadRun(force){
+async function _advLoadRun(force, needPay){
   if (!_advData) { try { _advData = JSON.parse(localStorage.getItem(ADV_KEY)||'null'); } catch(e) {} if (_advData && !Array.isArray(_advData.list)) _advData = null; }
   if (!force && _advData && Date.now()-_advData.t < 10*60000) { _advState='ok'; return; }
   try {
     await _ensureFreshToken();
     const { data:h, error:he } = await sb.from('guide_data').select('updated_at').eq('data_key','trv_reservations').maybeSingle();
     if (he || !h) throw he || new Error('none');
-    if (!_advData || _advData.at !== h.updated_at) {
+    if (!_advData || _advData.at !== h.updated_at || (needPay && !_advPay)) {
       const { data:row, error } = await sb.from('guide_data').select('data,updated_at').eq('data_key','trv_reservations').maybeSingle();
       if (error || !row || !Array.isArray(row.data)) throw error || new Error('none');
-      _advData = { at:row.updated_at, t:0, list:_advPick(row.data) };
+      _advData = { at:row.updated_at, t:0, list:_advPick(row.data) }; _advPay = _payPick(row.data);
     }
     _advData.t = Date.now(); _advState='ok';
     try { localStorage.setItem(ADV_KEY, JSON.stringify(_advData)); } catch(e) {}
@@ -6720,8 +6723,86 @@ async function _advRefresh(force){
 // 열어 본 정산서의 지급금 칸 아래
 function _advShow(){
   const el=document.getElementById('advMatch'); if(!el) return;
+  const pb=document.getElementById('trvPayBox'); if(pb && pb.dataset.code && pb.dataset.code!==_payCode()){ pb.innerHTML=''; pb.dataset.code=''; }   // 다른 정산서로 넘어가면 목록을 닫는다
   if(currentRole==='guide' || !_advData || !state || !state.info){ el.innerHTML=''; return; }
   el.innerHTML=_advHTML(_advCheck(state.info.settleCode, (document.getElementById('guideName')||{}).value||state.info.guideName, (document.getElementById('advancePay')||{}).value));
+}
+
+/* ── 회사지불 행사비 ← Travel DEPOSITS 가져오기 (사장님 2026-12-12) ──
+   행사 지출금·인센티브 계산에 바로 들어가는 칸이라 자동으로 넣지 않는다. 목록을 보여주고 체크한 것만 줄로 넣는다.
+   이 칸은 회사에서 먼저 나간 디파짓을 적는 곳이라 호텔·차량·관광 모두 처음부터 체크해 둔다(일차 행사비에 같은 금액이 있는 것만 꺼 둠). 넣은 줄에는 Travel 지불 번호(trv)를 남겨 두 번 들어가지 않게 한다. */
+function _payPick(list){
+  const m={};
+  (Array.isArray(list)?list:[]).forEach(r=>{
+    if(!r||!r.code||r.status==='DELETE') return;
+    const ps=(r.deposits||[]).filter(d=>d&&!/전도금/.test(d.acc||'')&&_advNum(d.amount)<0).map(d=>{
+      const id=String(d.linkedRowId||d._id||''), v=id?(r.shows||[]).find(x=>x&&x._id&&(id===x._id||id.startsWith(x._id+'#'))):null;
+      return { id, d:d.date||'', n:d.who||'', acc:d.acc||'', c:d.currency||'THB', a:-_advNum(d.amount), memo:d.summary||'', pax:v?(_advNum(v.adt)+_advNum(v.chd)+_advNum(v.tc)||''):'' };
+    });
+    if(ps.length) (m[r.code]=m[r.code]||[]).push(...ps);
+  });
+  return m;
+}
+function _payCode(){ const m=String((state&&state.info&&state.info.settleCode)||'').match(/^(\d{6})-(\d+)$/); return m&&+m[2] ? m[1]+'-'+m[2].padStart(2,'0') : ''; }
+function _payCanEdit(){ return canEditMain() && !window._viewReadOnly; }
+// 이미 들어간 지불인지: 'in' 이미 있음 / 'day' 일차 행사비에 같은 금액이 있음(가이드가 낸 것과 겹칠 수 있음) / ''
+function _payHave(p){
+  const ex=state.expenses||{}, same=r=>Math.abs(_advNum(r.amount)-p.a)<0.5;
+  if((ex.main||[]).some(r=>(p.id&&r.trv===p.id)||(same(r)&&String(r.detail||'').includes(_payName(p))))) return 'in';
+  return Object.keys(ex).some(k=>k!=='main'&&(ex[k]||[]).some(same)) ? 'day' : '';
+}
+function _payName(p){ return String(p.n||p.acc).replace(/["<>]/g,'').trim(); }
+function _payCat(acc){
+  const cats=(appSettings.categories&&appSettings.categories.length)?appSettings.categories:[];
+  const re=/호텔/.test(acc)?/호텔/:/차량/.test(acc)?/차량/:/골프/.test(acc)?/골프/:/공연|관광/.test(acc)?/관광/:null;
+  return (re&&cats.find(c=>re.test(c)))||'';
+}
+async function openTrvPay(){
+  if(!_payCanEdit()){ showToast('🔒 지금은 수정할 수 없는 정산서입니다.', true); return; }
+  const box=document.getElementById('trvPayBox'), code=_payCode();
+  if(!code){ showToast('정산코드 순번을 먼저 입력해 주세요. (예: 01)', true); return; }
+  const say=t=>{ box.innerHTML=`<div style="padding:10px;font-size:13px;font-weight:700;color:#b45309;">${t}</div>`; };
+  box.dataset.code=code; box.innerHTML='<div style="padding:10px;font-size:13px;color:#888;">Travel에서 읽는 중…</div>';
+  if(_advBusy) await _advBusy;
+  await _advLoadRun(true, true);
+  if(box.dataset.code!==code || _payCode()!==code) return;   // 읽는 사이 다른 정산서를 열었다
+  if(_advState==='fail' || !_advPay){ say('❌ Travel 자료를 읽지 못했습니다. 잠시 뒤 다시 눌러주세요.'); return; }
+  _advShow(); renderTrvPay();
+}
+function renderTrvPay(){
+  const box=document.getElementById('trvPayBox'), code=_payCode(), list=_advPay&&_advPay[code]||[];
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const chk=_advCheck(code,(document.getElementById('guideName')||{}).value,(document.getElementById('advancePay')||{}).value);
+  const warn=chk.k==='code'?`<div style="color:#b45309;font-weight:700;margin-bottom:6px;">⚠ ${esc(chk.t)}</div>`:'';
+  const close=`<button onclick="closeTrvPay()" style="border:1px solid #ccd;background:#fff;border-radius:7px;padding:6px 12px;cursor:pointer;">닫기</button>`;
+  const rows=list.map((p,i)=>{
+    const h=_payHave(p), thb=p.c==='THB', off=h==='in'||!thb, pre=!off&&!h;
+    const note=h==='in'?'이미 있음':!thb?'바트 아님 — 직접 입력':h==='day'?'일차 행사비에 같은 금액 있음':'';
+    return `<label style="display:flex;gap:8px;align-items:center;padding:5px 2px;border-bottom:1px solid #eef1f4;${off?'color:#aaa;':'cursor:pointer;'}">
+      <input type="checkbox" class="trv-pay" value="${i}" ${off?'disabled':''} ${pre?'checked':''}>
+      <span style="width:44px;">${esc(p.d.slice(5).replace('-','/'))}</span><span style="width:44px;">${esc(p.acc)}</span>
+      <span style="flex:1;min-width:0;">${esc(p.n)}${p.memo?` <span style="color:#888;">${esc(p.memo)}</span>`:''}${note?` <b style="color:#b45309;">${note}</b>`:''}</span>
+      <b>${thb?'฿':esc(p.c)+' '}${fmtNum(p.a)}</b></label>`;
+  }).join('');
+  box.innerHTML=`<div style="margin-top:8px;padding:10px 12px;border:1px solid #d7e6ee;background:#f6fafc;border-radius:10px;font-size:13px;">
+    <div style="font-weight:800;margin-bottom:6px;">Travel ${esc(code)} 회사 지불</div>${warn}
+    ${rows||'<div style="color:#888;padding:6px 0;">Travel DEPOSITS에 회사 지불이 없습니다. (가이드전도금 제외)</div>'}
+    <div style="display:flex;gap:8px;margin-top:8px;">${rows?`<button onclick="addTrvPay()" style="border:none;background:#1a6b8a;color:#fff;border-radius:7px;padding:6px 14px;font-weight:700;cursor:pointer;">체크한 것 넣기</button>`:''}${close}</div></div>`;
+}
+function closeTrvPay(){ const b=document.getElementById('trvPayBox'); b.innerHTML=''; b.dataset.code=''; }
+function addTrvPay(){
+  const box=document.getElementById('trvPayBox'), code=_payCode();
+  if(!_payCanEdit() || !code || box.dataset.code!==code) return;
+  const list=_advPay&&_advPay[code]||[], pick=[...box.querySelectorAll('.trv-pay:checked')].map(x=>list[+x.value]).filter(p=>p&&p.c==='THB'&&_payHave(p)!=='in');
+  if(!pick.length){ showToast('넣을 항목을 체크해 주세요.', true); return; }
+  const arr=state.expenses.main=state.expenses.main||[]; let sum=0;
+  pick.forEach(p=>{
+    const v={ category:_payCat(p.acc), detail:_payName(p), pax:p.pax?String(p.pax):'', amount:String(p.a), trv:p.id }; sum+=p.a;
+    const e=arr.find(r=>!r.category&&!r.detail&&!r.pax&&!r.amount);   // 빈 줄부터 채운다
+    if(e) Object.assign(e,v); else arr.push({id:uid(),...v});
+  });
+  renderExpenses('main'); scheduleSave(); renderTrvPay();
+  showToast(`회사지불 행사비에 ${pick.length}건 ฿${fmtNum(sum)}을 넣었습니다.${window._viewingSubId?' — 💾 수정저장을 눌러야 저장됩니다.':''}`);
 }
 
 async function openSubmissions() {
