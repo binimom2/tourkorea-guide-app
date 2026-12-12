@@ -8651,11 +8651,12 @@ async function bankSave(){
     let server;
     try{ server = await _bLoadRaw(); }
     catch(e){ showToast('❌ 서버 최신본을 못 읽어 저장을 멈췄습니다(덮어쓰기 방지). 잠시 뒤 다시 저장하세요.', true); return false; }
-    const merged = _bMerge(server, bankDB);
+    const seq0 = _bSeq, merged = _bMerge(server, bankDB);
     if(server){ try{ await pushGuideBackup(BANK_KEY, server); }catch(e){} }
     const ok = await syncToSupabase(BANK_KEY, merged);
     if(ok){
-      bankDB = merged; bankDirty=false;
+      // 저장하는 사이에 가져오거나 고친 것은 버리지 않고 얹는다(아직 서버엔 없으니 「저장 안 한 변경」으로 남김)
+      bankDB = seq0===_bSeq ? merged : _bMerge(merged, bankDB); bankDirty = seq0!==_bSeq;
       try{ localStorage.setItem(BANK_KEY, JSON.stringify(bankDB)); }catch(e){}
       showToast('✅ 통장 자료 저장 완료');
       renderBank();
@@ -8666,7 +8667,8 @@ async function bankSave(){
     _bDirtyUI();
   }
 }
-function _bTouch(){ bankDirty=true; _bDirtyUI(); }
+let _bSeq=0;   // 고칠 때마다 +1 — 저장하는 몇 초 사이에 또 고쳤는지 알아본다
+function _bTouch(){ bankDirty=true; _bSeq++; _bDirtyUI(); }
 function _bDirtyUI(){ const b=document.getElementById('bankSaveBtn'); if(b) b.style.background = bankDirty ? '#dc2626' : '#1a6b8a'; const n=document.getElementById('bankDirtyNote'); if(n) n.textContent = bankDirty ? '저장 안 한 변경 있음' : ''; }
 
 async function openBankMgr(){
@@ -8733,7 +8735,7 @@ function _bColMap(head){
     channel: find(/(channel|ช่องทาง|채널|거래점|취급점)/),
     desc: find(/^(description|transaction|รายการ|적요|기재내용|거래내용|내용|구분)/),
     detail: find(/(detail|รายละเอียด|reference|ref|메모|비고|상세)/),
-    who: find(/(보낸분|받는분|의뢰인|수취인|입금자|거래자|상대)/),   // 한국 은행: 입금한 사람 이름
+    who: find(/(보낸분|받는분|의뢰인|수취인|입금자|거래자|상대|^기재내용$|^내용$)/),   // 한국 은행: 입금한 사람 이름(신한 「내용」·우리 「기재내용」)
   };
 }
 function _bParseText(text){
@@ -8755,7 +8757,7 @@ function _bParseRows(rows){
       if(!debit && !credit) continue;
       out.push({ date:dt.date, time:dt.time, debit, credit, balance:m.balance>=0?_bNum(r[m.balance]):0,
         desc:m.desc>=0?(r[m.desc]||''):'', channel:m.channel>=0?(r[m.channel]||''):'',
-        detail:[m.who, m.detail].filter((x,i,a)=>x>=0&&a.indexOf(x)===i).map(x=>r[x]||'').filter(Boolean).join(' '), memo:'' });
+        detail:[m.who, m.detail].filter((x,i,a)=>x>=0&&x!==m.desc&&a.indexOf(x)===i).map(x=>r[x]||'').filter(Boolean).join(' '), memo:'' });
     }
     return out;
   }
@@ -8810,46 +8812,68 @@ function _bSheetTx(wb){
   });
   return out;
 }
+// 파일 하나 → 거래 목록. 못 읽으면 사장님이 볼 문구로 throw
+async function _bReadFile(f){
+  const buf=await f.arrayBuffer();
+  let text=new TextDecoder('utf-8').decode(buf);
+  if(text.includes('�')){ try{ text=new TextDecoder('windows-874').decode(buf); }catch(e){} }   // 태국 은행 옛 인코딩
+  if(text.includes('�')){ try{ text=new TextDecoder('euc-kr').decode(buf); }catch(e){} }       // 한국 은행
+  const kind=_bFileKind(buf);
+  if(kind==='text') return _bParseText(text);
+  try{ await _bLoadXLSX(); }catch(e){ throw new Error('엑셀 읽기 기능을 불러오지 못했습니다. 인터넷을 확인하고 다시 해주세요.'); }
+  try{
+    return _bSheetTx(kind==='excel' ? XLSX.read(buf,{type:'array',cellNF:true}) : XLSX.read(text,{type:'string',raw:true}));
+  }catch(e){
+    throw new Error(/password-protected/i.test((e&&e.message)||'') ? '비밀번호가 걸린 엑셀입니다. 엑셀에서 열어 비밀번호 없이 다른 이름으로 저장한 뒤 올려주세요.' : '엑셀 파일을 읽지 못했습니다. 엑셀에서 열어 표를 복사해 붙여넣어 주세요.');
+  }
+}
+let _bImpBusy=false;
 async function bankImport(){
+  if(_bImpBusy) return;   // 두 번 눌림 방지
   const acc=document.getElementById('bankImpAcc').value;
   if(!acc){ showToast('어느 계좌 내역인지 먼저 선택하세요.', true); return; }
-  const fileEl=document.getElementById('bankImpFile');
-  let text=document.getElementById('bankImpText').value, all=null;
-  if(fileEl.files && fileEl.files[0]){
-    const f=fileEl.files[0];
-    const buf=await f.arrayBuffer();
-    text=new TextDecoder('utf-8').decode(buf);
-    if(text.includes('�')){ try{ text=new TextDecoder('windows-874').decode(buf); }catch(e){} }   // 태국 은행 옛 인코딩
-    if(text.includes('�')){ try{ text=new TextDecoder('euc-kr').decode(buf); }catch(e){} }       // 한국 은행
-    const kind=_bFileKind(buf);
-    if(kind!=='text'){
-      try{ await _bLoadXLSX(); }catch(e){ showToast('❌ 엑셀 읽기 기능을 불러오지 못했습니다. 인터넷을 확인하고 다시 해주세요.', true); return; }
-      try{
-        all=_bSheetTx(kind==='excel' ? XLSX.read(buf,{type:'array',cellNF:true}) : XLSX.read(text,{type:'string',raw:true}));
-      }catch(e){
-        showToast(/password-protected/i.test((e&&e.message)||'') ? '🔒 비밀번호가 걸린 엑셀입니다. 엑셀에서 열어 비밀번호 없이 다른 이름으로 저장한 뒤 올려주세요.' : '❌ 엑셀 파일을 읽지 못했습니다. 엑셀에서 열어 표를 복사해 붙여넣어 주세요.', true);
-        return;
-      }
+  const files=[...(document.getElementById('bankImpFile').files||[])], text=document.getElementById('bankImpText').value;
+  if(!files.length && !text.trim()){ showToast('가져올 파일을 선택하거나 표를 붙여넣어 주세요.', true); return; }
+  _bImpBusy=true;
+  try{
+    let all=[]; const errs=[];
+    for(const f of files){
+      try{ const l=await _bReadFile(f); if(l.length) all=all.concat(l); else errs.push(`${f.name}: 읽을 수 있는 거래가 없습니다.`); }
+      catch(e){ errs.push(`${f.name}: ${e.message}`); }
     }
-  }
-  if(!all) all=_bParseText(text);
-  if(!all.length){ showToast('읽을 수 있는 거래가 없습니다. 은행에서 받은 엑셀·CSV 파일이나 복사한 표를 넣어주세요.', true); return; }
+    if(!files.length){ all=_bParseText(text); if(!all.length) errs.push('읽을 수 있는 거래가 없습니다. 은행에서 받은 엑셀·CSV 파일이나 복사한 표를 넣어주세요.'); }
+    _bAddTx(acc, all, errs);
+  } finally { _bImpBusy=false; }
+}
+function _bAddTx(acc, all, errs){
+  const fileEl=document.getElementById('bankImpFile');
   const parsed=all.filter(p=>p.date>=BANK_START), old=all.length-parsed.length;
-  if(!parsed.length){ showToast(`${old}건 모두 ${BANK_START} 이전 거래라 가져오지 않았습니다.`, true); return; }
   const have=new Set(_bLive(bankDB.tx).map(t=>t.key));
-  let added=0, skipped=0, auto=0;
+  let added=0, skipped=0, auto=0, filled=0;
   for(const p of parsed){
     const key=_bTxKey(acc,p);
-    if(have.has(key)){ skipped++; continue; }
+    if(have.has(key)){
+      skipped++;
+      // 예전에 입금자 이름 없이 들어간 줄이면 이름만 채운다(직접 적은 적요·샵은 그대로)
+      const e=p.detail && bankDB.tx.find(x=>!x.del && x.key===key && !x.detail);
+      if(e){ e.detail=p.detail; if(e.credit>0 && !e.shop) e.shop=_bAutoShop(e); e.u=_bNow(); filled++; }
+      continue;
+    }
     have.add(key);
     const t=Object.assign({id:_bId(), key, acc, shop:'', u:_bNow()}, p);
     if(t.credit>0){ t.shop=_bAutoShop(t); if(t.shop) auto++; }
     bankDB.tx.push(t); added++;
   }
-  fileEl.value=''; document.getElementById('bankImpText').value='';
+  if(fileEl && all.length){ fileEl.value=''; document.getElementById('bankImpText').value=''; }
   _bF.imp=true;
-  if(added) _bTouch();
-  showToast(`가져오기: 새 거래 ${added}건 (샵 자동지정 ${auto}건)${skipped?`, 이미 있는 ${skipped}건 건너뜀`:''}${old?`, ${BANK_START} 이전 ${old}건 제외`:''} — 💾 저장을 눌러야 서버에 남습니다.`);
+  if(added||filled) _bTouch();
+  // 방금 가져온 계좌가 아래 표에 바로 보이게 — 다른 계좌가 걸러져 있어 「안 들어갔다」로 보이던 것(사장님 2026-12-12)
+  if(all.length){ _bF.acc=acc; _bF.accPick=true; _bF.shop=''; }
+  const sum = !all.length ? '' : !parsed.length
+    ? `${_bAccName(acc)} — 이 파일에는 ${BANK_START} 이후 거래가 없습니다 (마지막 거래 ${all.map(p=>p.date).sort().pop()}). 넣을 것이 없어 그대로 두었습니다.`
+    : `${_bAccName(acc)} — 새 거래 ${added}건${auto?` (샵 자동지정 ${auto}건)`:''}${skipped?`, 이미 있는 ${skipped}건 건너뜀`:''}${filled?` (그중 ${filled}건 입금자 이름 채움)`:''}${old?`, ${BANK_START} 이전 ${old}건 제외`:''}${added||filled?' · 💾 저장을 눌러야 서버에 남습니다.':''}`;
+  _bF.msg = [sum, ...errs.map(e=>'❌ '+e)].filter(Boolean);
+  showToast(_bF.msg.join('\n'), errs.length>0);
   renderBank();
 }
 
@@ -8875,12 +8899,19 @@ function renderBank(){
   document.getElementById('bankTabs').innerHTML = tabs.map(([k,n])=>
     `<button onclick="switchBankTab('${k}')" style="padding:7px 14px;border:none;border-radius:8px;cursor:pointer;font-weight:700;font-size:13px;${bankTab===k?'background:#1a6b8a;color:#fff;':'background:#eef2f5;color:#333;'}">${n}</button>`).join('');
   const body=document.getElementById('bankBody');
-  if(bankTab==='tx') body.innerHTML=_bRenderTx();
+  if(bankTab==='tx'){
+    // 다시 그려도 가져오기 칸에 골라 둔 계좌·파일·붙여넣은 글은 그대로 둔다
+    const g=id=>document.getElementById(id), a=g('bankImpAcc'), f=g('bankImpFile'), x=g('bankImpText');
+    const keep=a?{acc:a.value,files:f.files,text:x.value}:null;
+    body.innerHTML=_bRenderTx();
+    if(keep){ if(keep.acc&&!_bF.accPick) g('bankImpAcc').value=keep.acc; if(keep.files&&keep.files.length) g('bankImpFile').files=keep.files; g('bankImpText').value=keep.text; }
+    _bF.accPick=false;
+  }
   else if(bankTab==='rec') body.innerHTML=_bRenderRec();
   else body.innerHTML=_bRenderCfg();
   _bDirtyUI();
 }
-function _bFilterSet(k,v){ _bF[k]=v; renderBank(); }
+function _bFilterSet(k,v){ _bF[k]=v; if(k==='acc'&&v) _bF.accPick=true; renderBank(); }   // 아래에서 계좌를 바꾸면 가져오기 계좌도 같이
 function _bFilteredTx(){
   return _bLive(bankDB.tx).filter(t=>{
     if(_bF.acc && t.acc!==_bF.acc) return false;
@@ -8918,6 +8949,7 @@ function _bRenderTx(){
       <button onclick="bankImport()" style="padding:7px 14px;background:#1a6b8a;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;">가져오기</button>
     </div>
     <textarea id="bankImpText" placeholder="또는 엑셀·은행 화면에서 표를 복사해 여기에 붙여넣기" style="width:100%;height:70px;margin-top:8px;${inp}font-family:inherit;"></textarea>
+    ${(_bF.msg||[]).map(x=>`<div style="font-size:13px;font-weight:700;margin-top:4px;color:${x[0]==='❌'?'#c0392b':'#1a6b8a'};">${_bEsc(x)}</div>`).join('')}
     <div style="font-size:11px;color:#888;margin-top:4px;">같은 거래는 두 번 들어가지 않습니다. 적요에 샵 이름이나 등록한 Ref Code가 있으면 샵이 자동으로 지정됩니다.</div>
   </details>
   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">
