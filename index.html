@@ -8733,6 +8733,7 @@ function _bColMap(head){
     channel: find(/(channel|ช่องทาง|채널|거래점|취급점)/),
     desc: find(/^(description|transaction|รายการ|적요|기재내용|거래내용|내용|구분)/),
     detail: find(/(detail|รายละเอียด|reference|ref|메모|비고|상세)/),
+    who: find(/(보낸분|받는분|의뢰인|수취인|입금자|거래자|상대)/),   // 한국 은행: 입금한 사람 이름
   };
 }
 function _bParseText(text){
@@ -8740,7 +8741,9 @@ function _bParseText(text){
   if(!lines.length) return [];
   const nT=lines.filter(l=>l.split('\t').length>=4).length, nC=lines.filter(l=>l.split(',').length>=4).length;
   const delim = (nT>0 && nT>=nC) ? '\t' : ',';   // 엑셀 붙여넣기(탭)는 금액에 쉼표가 있어도 탭으로
-  const rows=lines.map(l=>_bSplitLine(l,delim));
+  return _bParseRows(lines.map(l=>_bSplitLine(l,delim)));
+}
+function _bParseRows(rows){
   const out=[];
   // ① 머리줄(Date/출금/입금 …)이 있는 형식
   const hi=rows.findIndex(r=>{ const m=_bColMap(r); return m.date>=0 && (m.debit>=0||m.credit>=0); });
@@ -8751,7 +8754,8 @@ function _bParseText(text){
       const debit=m.debit>=0?_bNum(r[m.debit]):0, credit=m.credit>=0?_bNum(r[m.credit]):0;
       if(!debit && !credit) continue;
       out.push({ date:dt.date, time:dt.time, debit, credit, balance:m.balance>=0?_bNum(r[m.balance]):0,
-        desc:m.desc>=0?(r[m.desc]||''):'', channel:m.channel>=0?(r[m.channel]||''):'', detail:m.detail>=0?(r[m.detail]||''):'', memo:'' });
+        desc:m.desc>=0?(r[m.desc]||''):'', channel:m.channel>=0?(r[m.channel]||''):'',
+        detail:[m.who, m.detail].filter((x,i,a)=>x>=0&&a.indexOf(x)===i).map(x=>r[x]||'').filter(Boolean).join(' '), memo:'' });
     }
     return out;
   }
@@ -8766,20 +8770,70 @@ function _bParseText(text){
   return out;
 }
 function _bTxKey(acc,t){ return [acc,t.date,t.time||'',Math.round(t.debit*100),Math.round(t.credit*100),Math.round(t.balance*100)].join('|'); }
+/* ── 엑셀 파일(.xlsx·.xls) 읽기 — SheetJS 공식 배포본을 엑셀을 올릴 때만 불러온다 ── */
+async function _bLoadXLSX(){
+  if(window.XLSX) return;
+  await new Promise((res,rej)=>{
+    const s=document.createElement('script');
+    s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    s.integrity='sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'; s.crossOrigin='anonymous';
+    s.onload=res; s.onerror=()=>rej(new Error('lib')); document.head.appendChild(s);
+  });
+}
+// 은행이 이름만 .xls로 주는 파일(속은 웹페이지 표)도 있어 확장자가 아니라 내용 앞부분으로 가린다
+function _bFileKind(buf){
+  const b=new Uint8Array(buf.slice(0,512));
+  if(b[0]===0x50&&b[1]===0x4B) return 'excel';
+  if(b[0]===0xD0&&b[1]===0xCF) return 'excel';
+  return /^[\s﻿]*</.test(new TextDecoder('utf-8').decode(b)) ? 'html' : 'text';
+}
+// 날짜 칸은 엑셀 속 숫자라 화면 서식(월/일/년)에 휘둘리지 않게 직접 년-월-일로 바꾼다. 시트마다 따로 읽는다
+function _bSheetTx(wb){
+  const d1904=!!(wb.Workbook&&wb.Workbook.WBProps&&wb.Workbook.WBProps.date1904), p=n=>String(n).padStart(2,'0');
+  const cell=c=>{
+    if(!c||c.v===undefined||c.v===null||c.t==='e') return '';
+    if(c.t==='n'&&c.z&&XLSX.SSF.is_date(String(c.z))){
+      const d=XLSX.SSF.parse_date_code(c.v,{date1904:d1904});
+      if(d) return [c.v>=1?`${d.y}-${p(d.m)}-${p(d.d)}`:'', c.v%1||c.v<1?`${p(d.H)}:${p(d.M)}`:''].filter(Boolean).join(' ');   // 시간이 따로 있는 표는 날짜만
+    }
+    return String(c.v).replace(/\s+/g,' ').trim();
+  };
+  let out=[];
+  wb.SheetNames.forEach(n=>{
+    const ws=wb.Sheets[n]; if(!ws||!ws['!ref']) return;
+    const rg=XLSX.utils.decode_range(ws['!ref']), rows=[];
+    for(let r=rg.s.r;r<=rg.e.r;r++){
+      const row=[]; for(let c=rg.s.c;c<=rg.e.c;c++) row.push(cell(ws[XLSX.utils.encode_cell({r,c})]));
+      if(row.some(Boolean)) rows.push(row);
+    }
+    out=out.concat(_bParseRows(rows));
+  });
+  return out;
+}
 async function bankImport(){
   const acc=document.getElementById('bankImpAcc').value;
   if(!acc){ showToast('어느 계좌 내역인지 먼저 선택하세요.', true); return; }
   const fileEl=document.getElementById('bankImpFile');
-  let text=document.getElementById('bankImpText').value;
+  let text=document.getElementById('bankImpText').value, all=null;
   if(fileEl.files && fileEl.files[0]){
     const f=fileEl.files[0];
     const buf=await f.arrayBuffer();
     text=new TextDecoder('utf-8').decode(buf);
     if(text.includes('�')){ try{ text=new TextDecoder('windows-874').decode(buf); }catch(e){} }   // 태국 은행 옛 인코딩
     if(text.includes('�')){ try{ text=new TextDecoder('euc-kr').decode(buf); }catch(e){} }       // 한국 은행
+    const kind=_bFileKind(buf);
+    if(kind!=='text'){
+      try{ await _bLoadXLSX(); }catch(e){ showToast('❌ 엑셀 읽기 기능을 불러오지 못했습니다. 인터넷을 확인하고 다시 해주세요.', true); return; }
+      try{
+        all=_bSheetTx(kind==='excel' ? XLSX.read(buf,{type:'array',cellNF:true}) : XLSX.read(text,{type:'string',raw:true}));
+      }catch(e){
+        showToast(/password-protected/i.test((e&&e.message)||'') ? '🔒 비밀번호가 걸린 엑셀입니다. 엑셀에서 열어 비밀번호 없이 다른 이름으로 저장한 뒤 올려주세요.' : '❌ 엑셀 파일을 읽지 못했습니다. 엑셀에서 열어 표를 복사해 붙여넣어 주세요.', true);
+        return;
+      }
+    }
   }
-  const all=_bParseText(text);
-  if(!all.length){ showToast('읽을 수 있는 거래가 없습니다. 은행 CSV 또는 엑셀에서 복사한 표를 넣어주세요.', true); return; }
+  if(!all) all=_bParseText(text);
+  if(!all.length){ showToast('읽을 수 있는 거래가 없습니다. 은행에서 받은 엑셀·CSV 파일이나 복사한 표를 넣어주세요.', true); return; }
   const parsed=all.filter(p=>p.date>=BANK_START), old=all.length-parsed.length;
   if(!parsed.length){ showToast(`${old}건 모두 ${BANK_START} 이전 거래라 가져오지 않았습니다.`, true); return; }
   const have=new Set(_bLive(bankDB.tx).map(t=>t.key));
@@ -8859,7 +8913,7 @@ function _bRenderTx(){
     <summary style="cursor:pointer;font-weight:700;color:#1a6b8a;">⬆ 은행 내역 가져오기</summary>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
       <select id="bankImpAcc" style="${inp}">${_bAccOptions(_bF.acc,false)}</select>
-      <input type="file" id="bankImpFile" accept=".csv,.txt,.tsv" style="font-size:12px;">
+      <input type="file" id="bankImpFile" accept=".xlsx,.xls,.csv,.txt,.tsv" style="font-size:12px;">
       <button onclick="bankImport()" style="padding:7px 14px;background:#1a6b8a;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;">가져오기</button>
     </div>
     <textarea id="bankImpText" placeholder="또는 엑셀·은행 화면에서 표를 복사해 여기에 붙여넣기" style="width:100%;height:70px;margin-top:8px;${inp}font-family:inherit;"></textarea>
