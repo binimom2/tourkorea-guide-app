@@ -403,6 +403,7 @@
 
   @page { margin: 6mm 7mm 6mm 7mm; }
 
+  @media print { .adv-match { display:none !important; } }
   @media print {
     /* ── 기본 숨김 ── */
     #loginScreen,
@@ -1037,6 +1038,7 @@
             <span style="font-size:15px;font-weight:800;color:var(--danger);flex-shrink:0;">฿</span>
             <input type="text" id="advancePay" class="advance-input" placeholder="0" inputmode="numeric" oninput="state.info.advancePay=this.value; formatAdvance(this); updateAdvancePay(); saveData()" style="font-size:15px;padding:7px 8px;width:100%;flex:1;">
           </div>
+          <div id="advMatch" class="adv-match"></div>
         </div>
 
         <!-- ── 줄2: 여행사명(4) | 상품명(4) | 쇼핑횟수(4) ── -->
@@ -2859,6 +2861,7 @@ function getAdvanceRaw() {
 }
 
 function updateAdvancePay() {
+  try { _advShow(); } catch(e) {}
   if (currentTab === 'summary') updateSummary();
 }
 
@@ -5786,6 +5789,7 @@ function updateSettleCode() {
   const el = document.getElementById('settleCodeDisplay');
   if (el) el.textContent = full !== '-' ? '▶ ' + full : '';
   if (state && state.info) state.info.settleCode = full;
+  try { _advShow(); } catch(e) {}
 }
 
 // ── 상품명 드롭다운 채우기 ──────────────────────────────
@@ -6627,9 +6631,103 @@ async function _submitToAdminRun() {
 // ══════════════════════════════════════════════════════
 //  어드민 제출현황 보기
 // ══════════════════════════════════════════════════════
+/* ══════════ 💵 행사비 지급금 ↔ Travel 가이드전도금 확인 (사장님 2026-12-12) ══════════
+   지급금은 가이드가 입력하고, 회사 화면에서만 같은 정산코드의 Travel 예약과 맞는지 보여준다. 확인만 한다 — 어느 쪽 금액도 고치지 않고 정산도 막지 않는다.
+   Travel 선지불은 주말 등에 늦게 입력되기도 해서, Travel 쪽이 적으면 오류(❌)가 아니라 「Travel 미입력」(⚠)으로 알린다.
+   Travel 예약 전체는 커서(전송량) 필요한 것만 추려 두고, 바뀐 경우에만 10분에 한 번까지 다시 받는다. */
+const ADV_KEY = 'guide_trv_adv';
+let _advData = null, _advState = '', _advBusy = null;   // _advData: {at, t, list:[{code,g:[가이드],items:[{n,d,a}],fx}]}
+const _advNum = v => parseFloat(String(v==null?'':v).replace(/,/g,''))||0;
+function _advPick(list){
+  return (Array.isArray(list)?list:[]).filter(r => r && r.code && r.status!=='DELETE').map(r => {
+    const adv = (r.deposits||[]).filter(d => d && /전도금/.test(d.acc||'')), thb = adv.filter(d => (d.currency||'THB')==='THB');
+    return { code:String(r.code), g:(r.guides||[]).map(x=>x&&x.name||'').filter(Boolean),
+      items:thb.map(d => ({ n:d.who||'', d:d.date||'', a:-_advNum(d.amount) })).filter(x=>x.a), fx:adv.length-thb.length };   // Travel은 나간 돈을 −로 적는다
+  }).filter(r => r.g.length || r.items.length);
+}
+function _advLoad(force){
+  if (currentRole==='guide' || !currentUser) return Promise.resolve();
+  if (!_advBusy) _advBusy = _advLoadRun(force).finally(()=>{ _advBusy=null; });
+  return _advBusy;
+}
+async function _advLoadRun(force){
+  if (!_advData) { try { _advData = JSON.parse(localStorage.getItem(ADV_KEY)||'null'); } catch(e) {} if (_advData && !Array.isArray(_advData.list)) _advData = null; }
+  if (!force && _advData && Date.now()-_advData.t < 10*60000) { _advState='ok'; return; }
+  try {
+    await _ensureFreshToken();
+    const { data:h, error:he } = await sb.from('guide_data').select('updated_at').eq('data_key','trv_reservations').maybeSingle();
+    if (he || !h) throw he || new Error('none');
+    if (!_advData || _advData.at !== h.updated_at) {
+      const { data:row, error } = await sb.from('guide_data').select('data,updated_at').eq('data_key','trv_reservations').maybeSingle();
+      if (error || !row || !Array.isArray(row.data)) throw error || new Error('none');
+      _advData = { at:row.updated_at, t:0, list:_advPick(row.data) };
+    }
+    _advData.t = Date.now(); _advState='ok';
+    try { localStorage.setItem(ADV_KEY, JSON.stringify(_advData)); } catch(e) {}
+  } catch(e) { _advState='fail'; }
+}
+function _advName(n){ const s=String(n||''), m=s.match(/[가-힣]{2,}/); return m ? m[0] : s.trim().toLowerCase(); }
+function _advSame(a,b){ a=_advName(a); b=_advName(b); return !!a && !!b && (a.startsWith(b)||b.startsWith(a)); }
+// → {k:'ok'|'less'|'diff'|'code'|'none', t:문구}  less = Travel이 적음(아직 안 넣었을 수 있음)
+function _advCheck(code, guideName, advRaw){
+  const adv=_advNum(advRaw), f=n=>Math.round(n).toLocaleString('en-US'), eq=(a,b)=>Math.abs(a-b)<0.5;
+  const m=String(code||'').match(/^(\d{6})(?:-(\d+))?$/); if(!m) return {k:'none',t:''};
+  const full=m[2]&&+m[2] ? m[1]+'-'+m[2].padStart(2,'0') : '', hits=full?_advData.list.filter(r=>r.code===full):[];
+  const isMine=r=>r.g.some(x=>_advSame(x,guideName))||r.items.some(x=>_advSame(x.n,guideName));
+  const other=()=>{ const c=_advData.list.filter(r=>r.code.startsWith(m[1]+'-')&&isMine(r)).map(r=>r.code); return c.length?` · 이 가이드의 Travel 코드는 ${[...new Set(c)].join(', ')}`:''; };
+  if(!hits.length) return {k:'code',t:(full?'Travel에 없는 정산코드':'정산코드 순번 없음')+other()};
+  const g=hits.flatMap(r=>r.g), items=hits.flatMap(r=>r.items), fx=hits.reduce((s,r)=>s+r.fx,0);
+  if(g.length && guideName && !hits.some(isMine)) return {k:'code',t:`이 코드의 Travel 가이드는 ${g.map(x=>x.split('(')[0].trim()).join(', ')}`+other()};
+  const mine=items.filter(x=>_advSame(x.n,guideName)), use=mine.length?mine:items;
+  const out=l=>l.reduce((s,x)=>s+(x.a>0?x.a:0),0), net=l=>l.reduce((s,x)=>s+x.a,0), sum=net(use);   // 되돌려받은 줄이 있으면 뺀 금액도 인정
+  const note=fx?' · 바트 아닌 전도금 별도':'', list=use.length>1?' ('+use.map(x=>`${x.d.slice(5).replace('-','/')} ${f(x.a)}`).join(' + ')+')':'';
+  if(!items.length && !adv) return {k:'none',t:''};
+  if([out(use),sum,out(items),net(items)].some(v=>v&&eq(v,adv))) return {k:'ok',t:`Travel과 일치 ${f(adv)}${list}${note}`};
+  if(adv>sum) return {k:'less',t:`Travel 미입력 ${f(adv-sum)} — Travel ${f(sum)}${list} / 정산서 ${f(adv)}${note}`};
+  return {k:'diff',t:`정산서가 ${f(sum-adv)} 적음 — Travel ${f(sum)}${list} / 정산서 ${f(adv)}${note}`};
+}
+function _advHTML(r){
+  const st={ok:['#16a34a','✔'],less:['#b45309','⚠'],diff:['#c0392b','❌'],code:['#b45309','⚠']}[r.k];
+  return st ? `<div style="font-size:12px;font-weight:700;color:${st[0]};line-height:1.4;">${st[1]} ${String(r.t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}</div>` : '';
+}
+function _advOfSub(s){
+  const fd=s.fullData||{}, v=(fd.info&&fd.info.advancePay)||(fd.fields&&fd.fields.advancePay)||'';
+  return _advCheck(s.settleCode, s.guideName, v);
+}
+// 제출현황 카드 — 정산완료된 옛 건은 금액이 다른 것만 알린다
+function _advCard(s){
+  if(currentRole==='guide' || !_advData) return '';
+  const r=_advOfSub(s); return s.settled && r.k!=='diff' && r.k!=='less' ? '' : _advHTML(r);
+}
+function _advBar(list){
+  if(currentRole==='guide') return '';
+  const btn=`<button onclick="_advRefresh(true)" style="margin-left:8px;border:1px solid #ccd;background:#fff;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;">🔄 다시 확인</button>`;
+  let t='확인 중…';
+  if(_advData){
+    const c={}; list.filter(s=>!s.settled).forEach(s=>{ const k=_advOfSub(s).k; c[k]=(c[k]||0)+1; });
+    const d=new Date(_advData.t), p=n=>String(n).padStart(2,'0');
+    t=[c.ok&&`✔ 일치 ${c.ok}`,c.diff&&`❌ 다름 ${c.diff}`,c.less&&`⚠ Travel 미입력 ${c.less}`,c.code&&`⚠ 코드 확인 ${c.code}`].filter(Boolean).join(' · ')||'비교할 건 없음';
+    t+=` <span style="color:#999;font-weight:400;">(${p(d.getHours())}:${p(d.getMinutes())} 기준)</span>`;
+  }
+  if(_advState==='fail') t=(_advData?t+' · ':'')+'<span style="color:#c0392b;">Travel 자료를 새로 읽지 못했습니다</span>';
+  return `<div style="font-size:13px;font-weight:700;padding:8px 10px;margin-bottom:8px;background:#f6fafc;border:1px solid #d7e6ee;border-radius:8px;">지급금 확인: ${t}${btn}</div>`;
+}
+async function _advRefresh(force){
+  await _advLoad(force);
+  const m=document.getElementById('submissionsModal'); if(m && m.style.display==='flex') renderSubmissions();
+  _advShow();
+}
+// 열어 본 정산서의 지급금 칸 아래
+function _advShow(){
+  const el=document.getElementById('advMatch'); if(!el) return;
+  if(currentRole==='guide' || !_advData || !state || !state.info){ el.innerHTML=''; return; }
+  el.innerHTML=_advHTML(_advCheck(state.info.settleCode, (document.getElementById('guideName')||{}).value||state.info.guideName, (document.getElementById('advancePay')||{}).value));
+}
+
 async function openSubmissions() {
   await loadSubmissions();
   renderSubmissions();
+  _advRefresh(false);   // 기다리지 않는다 — 목록을 먼저 보여주고 확인 결과는 뒤따라 표시
   document.getElementById('submissionsModal').style.display='flex';
 }
 function closeSubmissions() {
@@ -6672,6 +6770,7 @@ function renderSubmissions() {
                     : `<span class="sub-badge ${s.status==='new'?'new':'seen'}">${s.status==='new'?'NEW':'확인'}</span>${s.adminEdited?' <span class="sub-badge" style="background:#fef3c7;color:#92400e;">✏ 수정본</span>':''}${s.settled?' <span class="sub-badge settled">정산완료</span>':''}${s.sentToGuide?' <span class="sub-badge" style="background:#ede9fe;color:#5b21b6;">📨 전송됨</span>':''}${_sharesOf(s)?' <span class="sub-badge" style="background:#e0f2fe;color:#075985;">👥 '+s.guideShares.length+'인 배분</span>':''}`}</div>
                 <div class="sc-meta">${s.guideName} · ${s.productName||'-'} · 쇼핑 ${s.shopCount}회 · ${s.paxTotal}명</div>
                 <div class="sc-meta">제출: ${_submitLocal(s, true)}</div>
+                ${_advCard(s)}
               </div>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;flex:1 1 auto;min-width:0;margin-left:8px;">
                 ${(currentRole==='guide' && !s.sentToGuide)
@@ -6781,7 +6880,7 @@ function renderSubmissions() {
   } else {
     html += sorted.map(subCardHtml).join('');    // 그룹 헤더 없이 최신순으로 쭉
   }
-  body.innerHTML = html;
+  body.innerHTML = _advBar(visibleDB) + html;
 }
 
 // ══════════════════════════════════════════════════════
