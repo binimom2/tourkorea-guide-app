@@ -1017,7 +1017,7 @@
         <!-- ── 줄1: 가이드명(4) | 행사일자(3)+박수(1) | 행사비지급금(4) ── -->
         <div class="field-group" style="grid-column:span 4;margin-bottom:0;">
           <label>가이드명</label>
-          <input type="text" id="guideName" placeholder="가이드명 입력" oninput="state.info.guideName=this.value; updateMiniBar(); saveData()">
+          <input type="text" id="guideName" placeholder="가이드명 입력" onchange="_advShow()" oninput="state.info.guideName=this.value; updateMiniBar(); saveData()">
         </div>
         <div style="grid-column:span 4;display:flex;gap:6px;align-items:flex-end;">
           <div class="field-group" style="flex:3;margin-bottom:0;">
@@ -1081,6 +1081,7 @@
             <span style="font-size:14px;font-weight:700;color:#3730a3;flex-shrink:0;">-</span>
             <input type="text" id="settleSeq" maxlength="2" value="00" placeholder="00" inputmode="numeric" style="width:44px;flex-shrink:0;border:2px solid #c7d2fe;border-radius:6px;padding:7px 6px;font-size:14px;font-weight:700;color:#3730a3;text-align:center;font-family:inherit;" onfocus="if(this.value==='00')this.value=''" onblur="if(this.value===''){this.value='00';state.info.settleSeq='00';updateSettleCode();saveData();}" oninput="this.value=this.value.replace(/[^0-9]/g,''); state.info.settleSeq=this.value; updateSettleCode(); saveData()">
           </div>
+          <div id="seqHint" class="adv-match"></div>
         </div>
 
       </div>
@@ -6637,14 +6638,14 @@ async function _submitToAdminRun() {
    지급금은 가이드가 입력하고, 회사 화면에서만 같은 정산코드의 Travel 예약과 맞는지 보여준다. 확인만 한다 — 어느 쪽 금액도 고치지 않고 정산도 막지 않는다.
    Travel 선지불은 주말 등에 늦게 입력되기도 해서, Travel 쪽이 적으면 오류(❌)가 아니라 「Travel 미입력」(⚠)으로 알린다.
    Travel 예약 전체는 커서(전송량) 필요한 것만 추려 두고, 바뀐 경우에만 3분에 한 번까지 다시 받는다. */
-const ADV_KEY = 'guide_trv_adv';
+const ADV_KEY = 'guide_trv_adv2';
 let _advPay = null;   // 회사지불 목록(예약코드 → 지불들). 커서 이 창의 메모리에만 둔다
 let _advData = null, _advState = '', _advBusy = null;   // _advData: {at, t, list:[{code,g:[가이드],items:[{n,d,a}],fx}]}
 const _advNum = v => parseFloat(String(v==null?'':v).replace(/,/g,''))||0;
 function _advPick(list){
   return (Array.isArray(list)?list:[]).filter(r => r && r.code && r.status!=='DELETE').map(r => {
     const adv = (r.deposits||[]).filter(d => d && /전도금/.test(d.acc||'')), thb = adv.filter(d => (d.currency||'THB')==='THB');
-    return { code:String(r.code), g:(r.guides||[]).map(x=>x&&x.name||'').filter(Boolean),
+    return { code:String(r.code), nm:String(r.name||'').slice(0,40), x:r.status==='CANCEL'?1:0, g:(r.guides||[]).map(x=>x&&x.name||'').filter(Boolean),
       items:thb.map(d => ({ n:d.who||'', d:d.date||'', a:-_advNum(d.amount) })).filter(x=>x.a), fx:adv.length-thb.length };   // Travel은 나간 돈을 −로 적는다
   }).filter(r => r.g.length || r.items.length);
 }
@@ -6711,8 +6712,41 @@ async function _advRefresh(force){
 function _advShow(){
   const el=document.getElementById('advMatch'); if(!el) return;
   const pb=document.getElementById('trvPayBox'); if(pb && pb.dataset.code && pb.dataset.code!==_payCode()){ pb.innerHTML=''; pb.dataset.code=''; }   // 다른 정산서로 넘어가면 목록을 닫는다
-  if(currentRole==='guide' || !_advData || !state || !state.info){ el.innerHTML=''; return; }
+  if(currentRole==='guide' || !_advData || !state || !state.info){ el.innerHTML=''; const sh=document.getElementById('seqHint'); if(sh) sh.innerHTML=''; return; }
+  _seqFill();
   el.innerHTML=_advHTML(_advCheck(state.info.settleCode, (document.getElementById('guideName')||{}).value||state.info.guideName, (document.getElementById('advancePay')||{}).value));
+}
+
+/* ── 정산코드 순번 ← Travel 예약코드 (사장님 2026-12-12) ──
+   행사 시작일과 가이드가 같은 Travel 예약이 하나뿐이면 그 순번을 채운다. 비어 있거나 00일 때만 — 직접 적은 순번은 절대 안 바꾼다.
+   여러 개면 선택하게 하고, Travel을 못 읽으면 아무것도 안 하고 예전처럼 직접 입력한다. 저장은 사람이 [수정저장]을 눌러야 된다.
+   앱이 채운 뒤 날짜·가이드를 바꾸면 그 번호는 틀린 것이 되므로 지우고 다시 찾는다. */
+let _seqAuto = null;   // 앱이 채운 것 {who:열람 중인 정산서, key:날짜|가이드, v:순번}
+function _seqCands(ymd, guideName){
+  const used=new Set((submissionsDB||[]).filter(s=>s&&s.id!==window._viewingSubId&&_advSame(s.guideName,guideName)).map(s=>s.settleCode));   // 이 가이드가 다른 정산서에 이미 쓴 코드는 뺀다
+  const m=new Map(), me=_advName(guideName), is=x=>{ const t=_advName(x); return t.length>1 && me.startsWith(t); };   // 이름을 치는 중(김동…)에 다른 사람 예약이 잡히지 않게 온전한 이름만
+  _advData.list.forEach(r=>{ if(!r.x && /^\d{6}-\d{2,}$/.test(r.code) && r.code.startsWith(ymd+'-') && !used.has(r.code) && (r.g.some(is)||r.items.some(x=>is(x.n)))) m.set(r.code,r); });
+  return [...m.values()].sort((a,b)=>a.code.localeCompare(b.code));
+}
+function _seqSet(v){
+  const el=document.getElementById('settleSeq'); if(!el || !/^\d{1,2}$/.test(v)) return;
+  el.value=v; state.info.settleSeq=v; updateSettleCode(); saveData();
+}
+function _seqPick(code){ if(!_payCanEdit()) return; _seqAuto=null; _seqSet(code.split('-')[1]); }
+function _seqFill(){
+  const el=document.getElementById('settleSeq'), hint=document.getElementById('seqHint'); if(!el||!hint) return;
+  const ymd=(document.getElementById('settleCodeSec1')||{}).textContent||'', g=((document.getElementById('guideName')||{}).value||'').trim(), who=window._viewingSubId||'', key=ymd+'|'+g;
+  const say=(c,t)=>{ hint.innerHTML=t?`<div style="font-size:12px;font-weight:700;color:${c};line-height:1.5;">${t}</div>`:''; };
+  if(window._viewOpening) return;
+  if(who && ((submissionsDB||[]).find(s=>s.id===who)||{}).settled){ say('',''); return; }   // 정산완료된 건의 코드는 건드리지 않는다
+  if(!_payCanEdit() || document.activeElement===el){ if(!_payCanEdit()) say('',''); return; }
+  if(_seqAuto && _seqAuto.who===who && _seqAuto.key!==key && el.value===_seqAuto.v){ _seqAuto=null; _seqSet('00'); return; }   // _seqSet이 이 함수를 다시 부른다
+  if(+el.value){ say('#16a34a', _seqAuto&&_seqAuto.who===who&&_seqAuto.key===key&&_seqAuto.v===el.value ? '✔ Travel에서 채움'+(who?' — 💾 수정저장을 눌러야 저장됩니다':'') : ''); return; }
+  if(!/^\d{6}$/.test(ymd) || _advName(g).length<2){ say('',''); return; }
+  const c=_seqCands(ymd,g), esc=s=>String(s).replace(/[&<>"]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x]));
+  if(c.length===1 && c[0].code.length===9){ _seqAuto={who,key,v:c[0].code.slice(7)}; _seqSet(_seqAuto.v); return; }
+  if(!c.length){ say('#b45309','⚠ Travel에서 맞는 예약을 못 찾음 — 직접 입력'); return; }
+  say('#b45309','예약이 여러 개입니다. 선택해 주세요.<br>'+c.map(r=>`<button type="button" onclick="_seqPick('${r.code}')" style="margin:3px 4px 0 0;padding:3px 9px;border:1px solid #c7d2fe;border-radius:6px;background:#fff;color:#3730a3;font-weight:700;cursor:pointer;">${r.code.slice(7)}${r.nm?' '+esc(r.nm):''}</button>`).join(''));
 }
 
 /* ── 회사지불 행사비 ← Travel DEPOSITS 가져오기 (사장님 2026-12-12) ──
@@ -7797,6 +7831,9 @@ async function openSubData(id, landTab, forceEdit, autoPrint) {
   banner.innerHTML = `📂 열람 중: [${s.settleCode}] ${s.guideName} &nbsp;${lockNote}${internalNote}${saveBtn}
     <button onclick="restoreMyData()" style="background:#fff;color:#e53935;border:none;border-radius:6px;padding:4px 12px;font-weight:700;cursor:pointer;">${closeLabel}</button>`;
   document.querySelector('.content').prepend(banner);
+
+  // 열기가 다 끝난 뒤 Travel과 맞춰 본다(순번 채우기·지급금 확인). 실패해도 열람에는 영향 없다
+  if (!autoPrint && currentRole !== 'guide') _advLoad(false).then(() => { if (window._viewingSubId === id) _advShow(); }).catch(() => {});
 
   if (autoPrint) {
     // 인쇄창(→PDF 저장)을 띄우고, 끝나면 원래 화면으로 자동 복귀
