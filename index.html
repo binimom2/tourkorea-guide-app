@@ -1984,7 +1984,7 @@
 </style>
 
 <!-- ═══ 🏦 통장관리 모달 (Admin) ═══ -->
-<div class="cfg-modal" id="bankModal">
+<div class="cfg-modal" id="bankModal" ondragover="_bDragOver(event)" ondragleave="_bDragEnd(event)" ondrop="_bDrop(event)">
   <div class="cfg-box" style="width:1180px;max-width:97vw;max-height:94vh;">
     <div class="cfg-head">
       <span>🏦 통장관리 · 쇼핑 정산금 대사</span>
@@ -8692,6 +8692,29 @@ function closeBankMgr(){
 }
 function switchBankTab(t){ bankTab=t; renderBank(); }
 
+/* ── 파일 끌어다 놓기(사장님 2026-12-12) — 창 어디에 놓아도 받는다. 안 막으면 브라우저가 그 파일을 열어 저장 안 한 내용이 사라진다 ── */
+function _bHasFiles(e){ return !!e.dataTransfer && [...(e.dataTransfer.types||[])].includes('Files'); }
+function _bDragMark(on){ const b=document.getElementById('bankBody'); if(b){ b.style.outline=on?'3px dashed #1a6b8a':''; b.style.outlineOffset=on?'-6px':''; } }
+function _bDragOver(e){ if(!_bHasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect='copy'; _bDragMark(true); }
+function _bDragEnd(e){ if(!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) _bDragMark(false); }
+function _bDrop(e){
+  if(!_bHasFiles(e)) return;
+  e.preventDefault(); _bDragMark(false);
+  const files=[...e.dataTransfer.files]; if(!files.length || !bankDB) return;
+  const img=files.filter(f=>/^image\//.test(f.type)), sheet=files.filter(f=>/\.(xlsx|xls|csv|txt|tsv)$/i.test(f.name));
+  if(bankTab==='slip'){
+    if(img.length) bankSlipFiles({files:img,value:''});
+    else showToast(sheet.length?'은행 파일은 「📄 입출금 내역」 탭에 놓아주세요.':'사진 파일(JPG·PNG)을 놓아주세요.', true);
+  } else if(bankTab==='tx'){
+    if(!sheet.length){ showToast(img.length?'송금증 사진은 「🧾 송금증 맞추기」 탭에 놓아주세요.':'은행에서 받은 엑셀·CSV 파일을 놓아주세요.', true); return; }
+    if(sheet.length>1){ showToast('은행 파일은 계좌가 다를 수 있어 한 개씩 놓아주세요.', true); return; }
+    const d=new DataTransfer(); d.items.add(sheet[0]);
+    if(!_bF.imp){ _bF.imp=true; renderBank(); }
+    document.getElementById('bankImpFile').files=d.files;
+    showToast('계좌를 확인하고 「가져오기」를 눌러주세요.');
+  } else showToast('송금증 사진은 「🧾 송금증 맞추기」, 은행 파일은 「📄 입출금 내역」 탭에 놓아주세요.', true);
+}
+
 /* ── 자동 샵 지정 ── */
 function _bAutoShop(t){
   const hay=((t.memo||'')+' '+(t.detail||'')+' '+(t.desc||'')).toLowerCase();
@@ -8956,7 +8979,7 @@ function _bRenderTx(){
     </div>
     <textarea id="bankImpText" placeholder="또는 엑셀·은행 화면에서 표를 복사해 여기에 붙여넣기" style="width:100%;height:70px;margin-top:8px;${inp}font-family:inherit;"></textarea>
     ${(_bF.msg||[]).map(x=>`<div style="font-size:13px;font-weight:700;margin-top:4px;color:${x[0]==='❌'?'#c0392b':'#1a6b8a'};">${_bEsc(x)}</div>`).join('')}
-    <div style="font-size:11px;color:#888;margin-top:4px;">같은 거래는 두 번 들어가지 않습니다. 적요에 샵 이름이나 등록한 Ref Code가 있으면 샵이 자동으로 지정됩니다.</div>
+    <div style="font-size:11px;color:#888;margin-top:4px;">파일을 이 창에 끌어다 놓아도 됩니다. 같은 거래는 두 번 들어가지 않습니다. 적요에 샵 이름이나 등록한 Ref Code가 있으면 샵이 자동으로 지정됩니다.</div>
   </details>
   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">
     <select onchange="_bFilterSet('acc',this.value)" style="${inp}">${_bAccOptions(_bF.acc,true)}</select>
@@ -9241,7 +9264,7 @@ async function _bOcrText(worker, img){
 function _bSlipSay(m){ _bSlipBusy=m; const e=document.getElementById('bankSlipBusy'); if(e) e.textContent=m; }
 async function bankSlipFiles(el){
   const files=[...(el.files||[])].filter(f=>/^image\//.test(f.type)); el.value='';
-  if(_bSlipBusy) return;
+  if(_bSlipBusy){ showToast('앞의 사진을 읽는 중입니다. 끝난 뒤 다시 올려주세요.', true); return; }
   if(!files.length){ showToast('사진 파일(JPG·PNG)을 선택해 주세요.', true); return; }
   const shop=_bF.slipShop||'', msg=[]; let worker=null;
   _bSlipSay('글자 읽기를 준비하는 중… (처음 한 번은 조금 걸립니다)');
@@ -9335,7 +9358,7 @@ function _bRenderSlip(){
     <select onchange="_bF.slipShop=this.value" style="${inp}">${shops(_bF.slipShop)}</select>
     <input type="file" accept="image/*" multiple onchange="bankSlipFiles(this)" style="font-size:12px;">
     <span id="bankSlipBusy" style="font-size:13px;font-weight:700;color:#1a6b8a;">${_bEsc(_bSlipBusy)}</span>
-    <div style="width:100%;font-size:11px;color:#888;">사진은 이 컴퓨터 안에서만 읽고 저장하지 않습니다. 읽은 금액을 사진과 비교해 주세요.</div>
+    <div style="width:100%;font-size:11px;color:#888;">사진을 이 창에 끌어다 놓아도 됩니다. 사진은 이 컴퓨터 안에서만 읽고 저장하지 않습니다. 읽은 금액을 사진과 비교해 주세요.</div>
     ${(_bF.slipMsg||[]).map(x=>`<div style="width:100%;font-size:13px;font-weight:700;color:${x[0]==='❌'?'#c0392b':'#1a6b8a'};">${_bEsc(x)}</div>`).join('')}
   </div>
   ${wait.length?`<div style="font-size:13px;font-weight:700;color:#b45309;margin-bottom:6px;">맞추지 않은 송금증 ${wait.length}건 · ${_bFmt(wait.reduce((a,x)=>a+(x.s.amount||0),0))}฿</div>`:''}
