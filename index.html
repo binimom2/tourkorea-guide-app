@@ -2244,17 +2244,51 @@ function syncEventContentsList() {
 
 // 내용칸에 글자를 치면 그때부터 그 글자가 든 항목만 후보로 올린다.
 // 앞글자가 아니어도 잡히게 부분일치, 띄어쓰기·대소문자는 무시.
-function filterEventContents(val) {
-  const dl = document.getElementById('eventContents-list');
-  if (!dl) return;
+/* 사장님 2026-12-16 「내용란 첫 글자 사라짐」: 브라우저 기본 자동완성(datalist)은 첫 글자를 치는 순간 목록 창이 새로 뜨면서
+   조합 중이던 한글 첫 글자를 입력기가 버리게 만든다. 그래서 칸 아래에 직접 그리는 후보 목록으로 바꿨다(입력칸 초점·조합을 건드리지 않음). */
+let _ecBox = null, _ecEl = null, _ecSel = -1;
+function _ecHide(){ if(_ecBox) _ecBox.style.display='none'; _ecEl=null; _ecSel=-1; }
+function filterEventContents(val, el) {
+  if (!el) return;
   const q = (val||'').trim().toLowerCase().replace(/\s+/g,'');
-  if (!q) { dl.innerHTML = ''; return; }
-  dl.innerHTML = _ecAll
-    .filter(o => o.v.toLowerCase().replace(/\s+/g,'').includes(q))
-    .slice(0, 30)
-    .map(o => `<option value="${cfgEsc(o.v)}" label="${cfgEsc(o.g)}">`)
-    .join('');
+  const hits = q ? _ecAll.filter(o => o.v.toLowerCase().replace(/\s+/g,'').includes(q) && o.v.trim()!==String(val).trim()).slice(0, 30) : [];
+  if (!hits.length) { _ecHide(); return; }
+  if (!_ecBox) {
+    _ecBox = document.createElement('div');
+    _ecBox.style.cssText = 'position:absolute;z-index:9999;background:#fff;border:1px solid #c9d6de;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15);max-height:240px;overflow-y:auto;font-size:14px;';
+    _ecBox.addEventListener('mousedown', e => e.preventDefault());   // 누를 때 입력칸 초점을 빼앗지 않는다
+    _ecBox.addEventListener('click', e => { const it=e.target.closest('[data-i]'); if(it) _ecPick(+it.dataset.i); });
+    document.body.appendChild(_ecBox);
+  }
+  _ecEl = el; _ecSel = -1; _ecBox._hits = hits;
+  _ecBox.innerHTML = hits.map((o,i) => `<div data-i="${i}" style="padding:7px 10px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #f0f3f5;"><span>${cfgEsc(o.v)}</span><span style="color:#999;font-size:12px;">${cfgEsc(o.g)}</span></div>`).join('');
+  const r = el.getBoundingClientRect();
+  _ecBox.style.left = (r.left + window.scrollX) + 'px';
+  _ecBox.style.top = (r.bottom + window.scrollY + 2) + 'px';
+  _ecBox.style.width = Math.max(r.width, 200) + 'px';
+  _ecBox.style.display = 'block';
 }
+function _ecPick(i) {
+  const o = _ecBox && _ecBox._hits && _ecBox._hits[i], el = _ecEl;
+  if (!o || !el) return;
+  el.value = o.v;
+  _ecHide();
+  el.dispatchEvent(new Event('input', { bubbles: true }));   // 자료에도 반영(목록은 같은 글이라 다시 뜨지 않는다)
+  _ecHide();
+}
+function _ecKey(e) {
+  if (!_ecBox || _ecBox.style.display==='none' || _ecEl!==e.target || e.isComposing) return;
+  const n = (_ecBox._hits||[]).length;
+  if (e.key==='ArrowDown' || e.key==='ArrowUp') {
+    e.preventDefault();
+    _ecSel = (_ecSel + (e.key==='ArrowDown'?1:-1) + n) % n;
+    [..._ecBox.children].forEach((c,i)=>{ c.style.background = i===_ecSel ? '#e6f1f6' : ''; if(i===_ecSel) c.scrollIntoView({block:'nearest'}); });
+  } else if (e.key==='Enter' && _ecSel>=0) { e.preventDefault(); _ecPick(_ecSel); }
+  else if (e.key==='Escape') _ecHide();
+}
+function _ecPlace(){ if(!_ecEl||!_ecBox||_ecBox.style.display==='none') return; const r=_ecEl.getBoundingClientRect(); _ecBox.style.left=(r.left+window.scrollX)+'px'; _ecBox.style.top=(r.bottom+window.scrollY+2)+'px'; }
+window.addEventListener('scroll', e => { if(e.target!==_ecBox) _ecPlace(); }, true);   // 화면이 움직이면 칸을 따라간다(목록 자체를 굴릴 때는 그대로)
+window.addEventListener('resize', _ecPlace);
 // ── 제출본 안전 저장(병합)용 ──
 // 통짜 덮어쓰기로, 오래된 목록으로 저장하면 그 사이 남이 추가한 제출본이 통째로 사라지던 문제가 있었다.
 // 저장 직전 서버 최신본을 다시 읽어 base(내가 마지막에 본 서버)/mine(내 화면)/server(현재 서버)를 id로 3-way 병합한다.
@@ -3137,9 +3171,9 @@ function renderExpenses(key) {
         ${cats.map(c=>`<option${row.category===c?' selected':''}>${c}</option>`).join('')}
       </select>
       <input type="text" lang="ko" inputmode="text" placeholder="${detailPlaceholder}" value="${row.detail||''}"
-        list="eventContents-list"
-        oninput="updateExpense('${key}','${row.id}','detail',this.value);filterEventContents(this.value)"
-        onfocus="filterEventContents(this.value)"
+        autocomplete="off"
+        oninput="updateExpense('${key}','${row.id}','detail',this.value);filterEventContents(this.value,this)"
+        onfocus="filterEventContents(this.value,this)" onblur="_ecHide()" onkeydown="_ecKey(event)"
         style="${isRestaurant ? 'border-color:#E8872A;background:#FEF9F4;' : ''}">
       <input type="number" placeholder="인원/개수" value="${row.pax||''}" min="0" oninput="updateExpense('${key}','${row.id}','pax',this.value)">
       <input type="text" class="amount-input" placeholder="฿ 금액" value="${row.amount ? Number(row.amount).toLocaleString() : ''}"
