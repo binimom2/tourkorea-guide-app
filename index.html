@@ -6769,7 +6769,7 @@ function _payCanEdit(){ return canEditMain() && !window._viewReadOnly; }
 // 이미 들어간 지불인지: 'in' 이미 있음 / 'day' 일차 행사비에 같은 금액이 있음(가이드가 낸 것과 겹칠 수 있음) / ''
 function _payHave(p){
   const ex=state.expenses||{}, same=r=>Math.abs(_advNum(r.amount)-p.a)<0.5;
-  if((ex.main||[]).some(r=>(p.id&&r.trv===p.id)||(same(r)&&String(r.detail||'').includes(_payName(p))))) return 'in';
+  if((ex.main||[]).some(r=>(p.id&&String(r.trv||'').split('|').includes(p.id))||(same(r)&&String(r.detail||'').includes(_payName(p))))) return 'in';
   return Object.keys(ex).some(k=>k!=='main'&&(ex[k]||[]).some(same)) ? 'day' : '';
 }
 function _payName(p){ return String(p.n||p.acc).replace(/["<>]/g,'').trim(); }
@@ -6816,14 +6816,29 @@ function addTrvPay(){
   if(!_payCanEdit() || !code || box.dataset.code!==code) return;
   const list=_advPay&&_advPay[code]||[], pick=[...box.querySelectorAll('.trv-pay:checked')].map(x=>list[+x.value]).filter(p=>p&&p.c==='THB'&&_payHave(p)!=='in');
   if(!pick.length){ showToast('넣을 항목을 체크해 주세요.', true); return; }
-  const arr=state.expenses.main=state.expenses.main||[]; let sum=0;
+  // 같은 구분·같은 이름(동일코드) 디파짓은 금액을 합쳐 한 줄로 넣는다 (사장님 2026-12-15·16). trv에는 지불 번호를 | 로 이어 둔다
+  // 전에 Travel에서 넣어 둔 같은 이름 줄이 있으면 새 줄을 만들지 않고 그 줄에 더한다.
+  const nk=s=>String(s||'').replace(/\s+/g,'').toUpperCase();
+  const arr=state.expenses.main=state.expenses.main||[];
+  const grp=[], byKey={};
   pick.forEach(p=>{
-    const v={ category:_payCat(p.acc), detail:_payName(p), pax:p.pax?String(p.pax):'', amount:String(p.a), trv:p.id }; sum+=p.a;
+    const cat=_payCat(p.acc), k=cat+'|'+nk(_payName(p));
+    if(byKey[k]){ const g=byKey[k]; g.a+=p.a; g.ids.push(p.id); g.n++; g.pax=''; return; }
+    const g={ cat, detail:_payName(p), a:p.a, pax:p.pax, ids:[p.id], n:1 }; grp.push(g); byKey[k]=g;
+  });
+  let sum=0, lines=0;
+  grp.forEach(g=>{
+    sum+=g.a;
+    const old=arr.find(r=>r.trv&&(r.category||'')===g.cat&&nk(r.detail)===nk(g.detail));
+    if(old){ old.amount=String(_advNum(old.amount)+g.a); old.trv=[...String(old.trv).split('|'),...g.ids].filter(Boolean).join('|'); old.pax=''; return; }
+    lines++;
+    const v={ category:g.cat, detail:g.detail, pax:g.pax?String(g.pax):'', amount:String(g.a), trv:g.ids.filter(Boolean).join('|') };
     const e=arr.find(r=>!r.category&&!r.detail&&!r.pax&&!r.amount);   // 빈 줄부터 채운다
     if(e) Object.assign(e,v); else arr.push({id:uid(),...v});
   });
   renderExpenses('main'); scheduleSave(); renderTrvPay();
-  showToast(`회사지불 행사비에 ${pick.length}건 ฿${fmtNum(sum)}을 넣었습니다.${window._viewingSubId?' — 💾 수정저장을 눌러야 저장됩니다.':''}`);
+  const merged=pick.length-lines;
+  showToast(`회사지불 행사비에 ${pick.length}건 ฿${fmtNum(sum)}을 넣었습니다.${merged?` (같은 이름 ${merged}건은 한 줄로 합침)`:''}${window._viewingSubId?' — 💾 수정저장을 눌러야 저장됩니다.':''}`);
 }
 
 async function openSubmissions() {
