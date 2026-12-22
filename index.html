@@ -1265,6 +1265,10 @@
             💎 지노잼
           </label>
           <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;font-weight:600;">
+            <input type="checkbox" id="chk-royal" onchange="toggleShopCat('royal',this.checked)" style="width:16px;height:16px;accent-color:var(--primary);cursor:pointer;">
+            👑 로얄잼
+          </label>
+          <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;font-weight:600;">
             <input type="checkbox" id="chk-latex" onchange="toggleShopCat('latex',this.checked)" style="width:16px;height:16px;accent-color:var(--primary);cursor:pointer;">
             🛏 GM라텍스
           </label>
@@ -1272,7 +1276,8 @@
             <input type="checkbox" id="chk-beomrung" onchange="toggleShopCat('beomrung',this.checked)" style="width:16px;height:16px;accent-color:var(--primary);cursor:pointer;">
             🏪 범룽디
           </label>
-          <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;font-weight:600;">
+          <!-- 타이코는 범룽디로 통합(2026-12-22) — 타이코 내역이 있는 정산서에서만 보인다(updateShopCheckedLabels) -->
+          <label id="lbl-taiko" style="display:none;align-items:center;gap:7px;cursor:pointer;font-size:13px;font-weight:600;">
             <input type="checkbox" id="chk-taiko" onchange="toggleShopCat('taiko',this.checked)" style="width:16px;height:16px;accent-color:var(--primary);cursor:pointer;">
             🏬 타이코
           </label>
@@ -1296,6 +1301,21 @@
           <div id="jewell-list"></div>
         </div>
         <button class="btn-add" style="margin:5px 8px 8px;width:calc(100% - 16px);" onclick="addShopRow('jewell')">＋ 추가</button>
+      </div>
+
+      <!-- 👑 로얄잼 -->
+      <div class="shopping-category" id="cat-royal" style="display:none;">
+        <div class="shopping-cat-header">
+          <h4>👑 로얄잼</h4>
+          <span class="cat-commission" id="royal-commission">฿0</span>
+        </div>
+        <div class="shop-scroll">
+          <div class="shop-headers">
+            <span>샵명</span><span>구분</span><span>D/C%</span><span>판매액(฿)</span><span>COM</span><span>커미션(฿)</span><span class="kb-col">KB%</span><span class="kb-col">KB COM(฿)</span><span class="kb-col">외상체크</span><span></span>
+          </div>
+          <div id="royal-list"></div>
+        </div>
+        <button class="btn-add" style="margin:5px 8px 8px;width:calc(100% - 16px);" onclick="addShopRow('royal')">＋ 추가</button>
       </div>
 
       <!-- 🛏 GM라텍스 -->
@@ -2808,7 +2828,7 @@ const state = {
   days: [],
   options: [],
   gigatip: [],
-  shopping: { jewell:[], latex:[], beomrung:[], taiko:[], herb:[] },
+  shopping: { jewell:[], royal:[], latex:[], beomrung:[], taiko:[], herb:[] },
   info: { guideName:'', agencyName:'', localGuide:'', tourStart:'', tourNights:'',
           paxAdult:'0', paxChild:'0', paxTC:'0', advancePay:'',
           rateUSD:'0', rateKRW:'0', guideCode:'',
@@ -2869,7 +2889,7 @@ function initData() {
   state.options = [{ id:uid(), name:'', currency:'THB', price:'', pax:'', total:'', cost:'', profit:'' }];
   state.gigatip = [{ id:uid(), currency:'THB', price:'', pax:'', total:'', type:'기가팁', detail:'' }];
   state.balance = {};
-  ['jewell','latex','beomrung','taiko','herb'].forEach(k => {
+  SHOP_KEYS.forEach(k => {
     const defDc = k === 'herb' ? 0 : '';
     const defCom = k === 'herb' ? 50 : '';
     state.shopping[k] = [{ id:uid(), name:'', type:'', dc:defDc, sale:'', com:defCom, commission:0, kbPct:getDefaultKbPct(k,''), kbCom:0, credit:'' }];
@@ -3648,6 +3668,7 @@ function applyGigatipToSettlement(tipByCur, tcTHB) {
 // (예전에 '외상'으로 저장된 행은 renderShop에서 그 값만 따로 살려 보여준다)
 const SHOP_TYPES = {
   jewell:   ['A','B','C','D','반품','회사보고'],
+  royal:    ['A','B','C','D','반품','회사보고'],
   latex:    ['반품','회사보고'],
   beomrung: ['A','B','C','D','E','반품','회사보고'],
   taiko:    ['A','B','C','D','E','반품','회사보고'],
@@ -3655,6 +3676,7 @@ const SHOP_TYPES = {
 };
 const SHOP_NAMES = {
   jewell:   '지노잼',
+  royal:    '로얄잼',
   latex:    'GM라텍스',
   beomrung: '범룽디',
   taiko:    '타이코',
@@ -3855,8 +3877,15 @@ function renderShop(key) {
   applyKoreanInputHints(list);
 }
 
-const SHOP_LABEL_MAP = { jewell:'💎 지노잼', latex:'🛏 GM라텍스', beomrung:'🏪 범룽디', taiko:'🏬 타이코', herb:'🌿 허브' };
+const SHOP_LABEL_MAP = { jewell:'💎 지노잼', royal:'👑 로얄잼', latex:'🛏 GM라텍스', beomrung:'🏪 범룽디', taiko:'🏬 타이코', herb:'🌿 허브' };
 function updateShopCheckedLabels() {
+  // 타이코(범룽디로 통합): 체크돼 있거나 내역이 있는 정산서에서만 선택칸을 보여준다
+  const lblTaiko = document.getElementById('lbl-taiko');
+  if (lblTaiko) {
+    const used = document.getElementById('chk-taiko')?.checked
+      || (state.shopping.taiko||[]).some(r => r.type || r.credit || parseFloat(r.sale));
+    lblTaiko.style.display = used ? 'flex' : 'none';
+  }
   const el = document.getElementById('shop-checked-labels');
   if (!el) return;
   const checked = SHOP_KEYS.filter(k => document.getElementById('chk-' + k)?.checked);
@@ -3961,6 +3990,7 @@ function getDefaultKbPct(key, type) {
   if (key === 'herb') return 10;
   if (key === 'latex') return 7;
   if (key === 'beomrung' || key === 'taiko') return (type==='A'||type==='B') ? 7 : 5;
+  if (key === 'royal') return ''; // 로얄잼: 요율 미정 — COM%·KB% 직접 입력
   return 5; // jewell
 }
 // latex(7%)·herb(10%)는 매장 고정 KB%다. 옛 데이터에 5% 등이 저장돼 있어도 항상 이 값으로 본다.
@@ -3975,6 +4005,7 @@ function addShopRow(key) {
   const defKb = getDefaultKbPct(key, '');
   const defDc = key === 'herb' ? 0 : '';
   const defCom = key === 'herb' ? 50 : '';
+  if (!Array.isArray(state.shopping[key])) state.shopping[key] = [];   // 샵이 추가되기 전 저장본에는 그 샵 칸이 없다
   state.shopping[key].push({id:uid(),name:SHOP_NAMES[key]||'',type:'',dc:defDc,sale:'',com:defCom,commission:0,kbPct:defKb,kbCom:0,credit:''});
   renderShop(key);
   scheduleSave();
@@ -4017,7 +4048,7 @@ function calcShopTotal() {
 
 function applyKBVisibility() {
   const isAdmin = currentRole === 'admin';
-  ['jewell','latex','beomrung','taiko','herb'].forEach(key=>{
+  SHOP_KEYS.forEach(key=>{
     const cat = document.getElementById('cat-'+key);
     if(!cat) return;
     if(isAdmin){
@@ -5086,7 +5117,8 @@ function renderAll(){
   state.days.forEach(d=>renderExpenses(d.id));
   renderOptions();
   renderGigatip();
-  ['jewell','latex','beomrung','taiko','herb'].forEach(k=>renderShop(k));
+  SHOP_KEYS.forEach(k=>renderShop(k));
+  updateShopCheckedLabels();
   rebuildTabBar();
   applyRoleUI();
 }
@@ -5213,7 +5245,7 @@ async function pushGuideDailyBackup(key, serverVal){
 /* ── 버전 게이트: 오래 열어둔 구버전 탭이 최신 데이터를 통째로 덮어쓰는 것을 원천 차단 ──
    배포할 때마다 G_APP_VERSION을 올린다. 최신 탭이 서버에 자기 버전을 기록하고,
    그보다 낮은 탭은 저장 직전에 막혀 새로고침을 강제받는다. 유실의 근본 원인 차단. */
-const G_APP_VERSION = 25;   // 배포마다 +1 (구버전 탭 저장차단). v25: 제출본은 바뀐 경우에만 다시 받음(전송량 절감) / v24: 통장관리 버튼을 이름 왼쪽으로 / v23: 어드민 비밀번호를 자료에 저장하지 않음 / v22: 통장관리 이동섭·조수영만 / v21: 🏦 통장관리(Admin) — 은행 내역 가져오기·샵 지정·샵별 대사(guide_bank_v1) / v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
+const G_APP_VERSION = 26;   // 배포마다 +1 (구버전 탭 저장차단). v26: 쇼핑샵 — 로얄잼 추가, 타이코는 범룽디로 통합(새 정산서에서 숨김, 기존 내역 유지) / v25: 제출본은 바뀐 경우에만 다시 받음(전송량 절감) / v24: 통장관리 버튼을 이름 왼쪽으로 / v23: 어드민 비밀번호를 자료에 저장하지 않음 / v22: 통장관리 이동섭·조수영만 / v21: 🏦 통장관리(Admin) — 은행 내역 가져오기·샵 지정·샵별 대사(guide_bank_v1) / v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
 const G_VERSION_KEY = 'guide_app_version';
 async function _gVersionSync(){
   try{
@@ -5251,7 +5283,7 @@ const SAVE_FIELD_IDS = [
   'st-admin-note',                      // 회사 정산서 코멘트 (한 줄)
 ];
 
-const SHOP_KEYS = ['jewell','latex','beomrung','taiko','herb'];
+const SHOP_KEYS = ['jewell','royal','latex','beomrung','taiko','herb'];
 
 function manuallySave() {
   if (window._viewingSubId) {
@@ -8374,8 +8406,8 @@ async function downloadShoppingExcel() {
   const d=await _getMonthRows(); if(!d)return;
   const {label,rows}=d;
 
-  const CENTER_MAP={jewell:'지노잼',latex:'라텍스',beomrung:'범룽디',taiko:'타이코',herb:'타이코허브'};
-  const CENTER_ORDER=['jewell','beomrung','taiko','herb','latex'];
+  const CENTER_MAP={jewell:'지노잼',royal:'로얄잼',latex:'라텍스',beomrung:'범룽디',taiko:'타이코',herb:'타이코허브'};
+  const CENTER_ORDER=['jewell','royal','beomrung','taiko','herb','latex'];
 
   // 외상 = 쇼핑 탭 「외상체크」 칸(row.credit). 판매액 바로 옆에 둔다.
   const HDRS=['정산코드','가이드명','상품명','인원','쇼핑센터','구분','D/C%','판매액','외상','COM%','COM금액','KB%','KB금액','총COM합산','입금일자','비고'];
@@ -8845,10 +8877,10 @@ async function downloadLedgerExcel() {
    지우기는 del:true 표시(실제 삭제 안 함). */
 const BANK_KEY = 'guide_bank_v1';
 const BANK_START = '2026-12-01';   // 통장 정리 시작일(사장님 2026-12-12) — 이보다 앞 거래는 가져오지 않고, 기간도 여기부터
-const BANK_SHOPS = [['jewell','지노잼'],['latex','GM라텍스'],['beomrung','범룽디'],['taiko','타이코'],['herb','허브'],['etc','쇼핑 외']];
+const BANK_SHOPS = [['jewell','지노잼'],['royal','로얄잼'],['latex','GM라텍스'],['beomrung','범룽디'],['taiko','타이코'],['herb','허브'],['etc','쇼핑 외']];
 const BANK_SHOP_NAME = Object.fromEntries(BANK_SHOPS);
 // 적요·상세에 이 글자가 있으면 그 샵으로 자동 지정 (허브를 타이코보다 먼저: 「타이코허브」)
-const BANK_NAME_HINTS = [['herb',['허브']],['jewell',['지노잼','지노']],['latex',['라텍스']],['beomrung',['범룽디','범룽']],['taiko',['타이코']]];
+const BANK_NAME_HINTS = [['herb',['허브']],['jewell',['지노잼','지노']],['royal',['로얄잼','로얄젬']],['latex',['라텍스']],['beomrung',['범룽디','범룽']],['taiko',['타이코']]];
 let bankDB = null, bankDirty = false, bankTab = 'tx';
 
 function _bEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
@@ -9376,7 +9408,7 @@ function _bRenderCfg(){
     </div>
     <div style="flex:1;min-width:320px;">
       <div style="font-weight:800;margin-bottom:6px;">🔎 자동지정 규칙</div>
-      <div style="font-size:12px;color:#666;margin-bottom:6px;">입금 적요·상세에 이 글자가 들어 있으면 그 샵으로 지정합니다 (예: Ref Code, 입금자 이름). 샵 이름(지노잼·라텍스·범룽디·타이코·허브)은 규칙 없이도 자동 인식합니다.</div>
+      <div style="font-size:12px;color:#666;margin-bottom:6px;">입금 적요·상세에 이 글자가 들어 있으면 그 샵으로 지정합니다 (예: Ref Code, 입금자 이름). 샵 이름(지노잼·로얄잼·라텍스·범룽디·타이코·허브)은 규칙 없이도 자동 인식합니다.</div>
       <table class="bank-tbl" style="border-collapse:collapse;font-size:13px;"><thead><tr><th>포함 글자</th><th>샵</th><th></th></tr></thead><tbody>${ruleRows}</tbody></table>
       <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
         <button onclick="_bAddRule()" class="btn-add">＋ 규칙 추가</button>
