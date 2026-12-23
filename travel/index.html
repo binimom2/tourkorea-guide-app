@@ -474,7 +474,7 @@ table.subtbl td.copycell .cellcopy:hover{background:#eef2fb;color:#2c62d6;}
       <button class="tbtn" id="btnCodes" onclick="openCodeModal()" style="display:none;">🏷 코드관리</button>
       <button class="tbtn" id="btnAccounts" onclick="openAccountModal()" style="display:none;">👤 계정관리</button>
       <button class="tbtn" onclick="changeMyPassword()">🔑 비번변경</button>
-      <button class="tbtn" onclick="window.open('/tdac/','_blank')" title="태국 입국카드 명단 양식·채우기 도구">🛂 태국 입국카드</button>
+      <button class="tbtn" id="btnTdac" style="display:none;" onclick="window.open('/tdac/','_blank')" title="태국 입국카드 명단 양식·채우기 도구">🛂 태국 입국카드</button>
       <button class="tbtn" onclick="doLogout()">Logout</button>
     </div>
   </header>
@@ -1645,6 +1645,7 @@ async function enterApp(){
   document.getElementById('whoami').textContent=`${currentUser.id} (${roleLabel(currentUser.role)})`;
   // 계정관리는 admin 전용. 그 외 기능(코드관리·예약입력 등)은 매니저·오퍼레이터 모두 admin과 동일. 로그인마다 역할 기준으로 재설정(이전 세션 잔존 방지).
   document.getElementById('btnAccounts').style.display=(currentUser.role==='admin')?'':'none'; // 계정관리: admin만
+  document.getElementById('btnTdac').style.display=(currentUser.role==='admin')?'':'none'; // 태국 입국카드: 우선 admin만(사장님 2026-12-23)
   document.getElementById('btnCostExcel').style.display=(currentUser.role==='admin')?'':'none'; // 원가서 엑셀: admin만
   document.getElementById('btnGolf').style.display='none'; // 골프견적 단추는 예약관리에서 뺐다(사장님 2026-09-16) — 골프 견적은 손님 사이트 「실시간 견적」·사이트 관리로만
   document.getElementById('btnCodes').style.display=''; // 코드관리: 오퍼레이터 포함 전원
