@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>태국 입국카드</title>
+<!-- 직원 안내 페이지(Travel 상단 메뉴에서 연다). 손님 명단·여권 정보는 여기에 올리거나 저장하지 않는다.
+     tdac-helper.zip = 크롬 확장 프로그램, roster-template.xlsx = 빈 명단 양식 -->
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'Noto Sans KR','Malgun Gothic',sans-serif;background:#f3f5f9;color:#24324a;line-height:1.6;padding:28px 16px;}
+main{max-width:680px;margin:0 auto;display:grid;gap:16px;}
+h1{font-size:22px;}
+h2{font-size:15px;margin-bottom:8px;}
+section{background:#fff;border:1px solid #dfe4ee;border-radius:12px;padding:18px 20px;font-size:14px;}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;}
+.btns a{display:block;text-align:center;padding:14px 10px;border-radius:10px;background:#fff;border:1px solid #1f4a85;color:#1f4a85;font-weight:700;font-size:14px;text-decoration:none;}
+.btns a.go{background:#1f4a85;color:#fff;}
+.btns a:hover{filter:brightness(.95);}
+.btns a:focus-visible{outline:3px solid #f59e0b;outline-offset:2px;}
+ol{padding-left:20px;display:grid;gap:4px;}
+code{background:#eef1f7;border-radius:4px;padding:1px 6px;user-select:all;}
+.note{background:#fff8e6;border-color:#f3dc9f;}
+</style>
+</head>
+<body>
+<main>
+  <h1>🛂 태국 입국카드</h1>
+  <div class="btns">
+    <a class="go" href="https://tdac.immigration.go.th/arrival-card/#/home" target="_blank" rel="noopener">태국 사이트 열기</a>
+    <a href="roster-template.xlsx" download="입국카드_명단_양식.xlsx">명단 양식 받기</a>
+    <a href="tdac-helper.zip" download>채우기 도구 받기</a>
+  </div>
+  <section>
+    <h2>사용 방법</h2>
+    <ol>
+      <li>명단 양식에 팀 정보와 손님을 적습니다. (팀별 1장)</li>
+      <li>태국 사이트를 열고 「사람인지 확인」을 누른 뒤 Arrival Card로 들어갑니다.</li>
+      <li>오른쪽 아래 창에서 명단을 불러오고 손님을 선택합니다.</li>
+      <li>「이 화면 채우기」를 누릅니다. 다음 화면에서도 똑같이 누릅니다.</li>
+      <li>여권과 맞는지 확인하고, 건강 질문과 제출은 직접 합니다.</li>
+    </ol>
+  </section>
+  <section>
+    <h2>도구 설치 (PC마다 처음 한 번)</h2>
+    <ol>
+      <li>받은 <b>tdac-helper.zip</b>의 압축을 풉니다. 푼 폴더는 지우지 않습니다.</li>
+      <li>크롬 주소창에 <code>chrome://extensions</code> 를 입력합니다.</li>
+      <li>오른쪽 위 「개발자 모드」를 켭니다.</li>
+      <li>「압축해제된 확장 프로그램을 로드합니다」를 누르고 <b>tdac-helper</b> 폴더를 선택합니다.</li>
+    </ol>
+  </section>
+  <section class="note">
+    손님 명단에는 여권 정보가 들어 있습니다. 자료실이나 단체방에 올리지 말고, 제출이 끝나면 지워 주세요.<br>
+    입국일 포함 3일 전부터 제출할 수 있고 무료입니다.
+  </section>
+</main>
+</body>
+</html>
