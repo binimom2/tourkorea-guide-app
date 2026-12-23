@@ -199,6 +199,9 @@
   .btn-add:hover { background:var(--primary); color:#fff; }
   .btn-delete { background:#FEE8E8; color:var(--danger); border:none; border-radius:6px; width:26px; height:26px; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:all 0.2s; flex-shrink:0; }
   .btn-delete:hover { background:var(--danger); color:#fff; }
+  /* 옵션 줄 끝 ＋ (바로 아래 줄 추가) — 크기·인쇄 숨김은 btn-delete를 그대로 따른다 */
+  .btn-insert-row { background:var(--primary-light); color:var(--primary); }
+  .btn-insert-row:hover { background:var(--primary); color:#fff; }
 
   .total-row { display:flex; justify-content:space-between; align-items:center; padding:9px 14px; background:var(--accent-light); border-top:1px solid #f0d9c4; }
   .total-row span:first-child { font-size:12px; font-weight:700; color:var(--accent); }
@@ -239,6 +242,8 @@
   input[type="number"] { -moz-appearance:textfield; appearance:textfield; }
   .option-headers { display:grid; grid-template-columns:160px 64px 100px 46px 100px 90px 28px; gap:4px; padding:4px 10px; background:var(--surface2); width:max-content; min-width:100%; }
   .option-headers span { font-size:10px; color:var(--text-sub); font-weight:700; letter-spacing:0.5px; }
+  /* 옵션탭만 끝에 ＋ 칸이 하나 더 있다 (기가팁탭은 7칸 그대로) */
+  #option-headers-row, #option-list .option-row-grid { grid-template-columns:160px 64px 100px 46px 100px 90px 28px 28px; }
   /* 통화별 합산 바 */
   .option-totals-bar { display:flex; gap:8px; padding:10px 14px 10px; background:var(--accent-light); border-top:1px solid #f0d9c4; flex-wrap:wrap; align-items:center; }
   .option-totals-bar .tot-label { font-size:12px; font-weight:700; color:var(--accent); margin-right:4px; }
@@ -381,6 +386,7 @@
     .col-headers { grid-template-columns:100px 1fr 50px 100px 26px 30px; }
     .option-row-grid { grid-template-columns:185px 70px 110px 52px 110px 100px 28px; }
     .option-headers { grid-template-columns:185px 70px 110px 52px 110px 100px 28px; }
+    #option-headers-row, #option-list .option-row-grid { grid-template-columns:185px 70px 110px 52px 110px 100px 28px 28px; }
   }
   /* ── 환차손 컴팩트 ── */
   .exloss-compact { display:grid;grid-template-columns:repeat(2,1fr);gap:3px;margin:4px 0 6px; }
@@ -858,15 +864,15 @@
       padding: 8px 6px !important;
       row-gap: 5px !important;
     }
-    /* 옵션: [옵션명           ][✕] / [통화][판매가][인원][합계][원가]
+    /* 옵션: [옵션명        ][✕][＋] / [통화][판매가][인원][합계][원가]
        스피너를 없앴으므로 인원칸을 줄이고 금액칸에 폭을 더 준다 */
     /* 폭은 글자 실측 기준: 통화 "฿ THB"(화살표 포함 52px), 인원 "인원"(26px),
        금액칸은 6자리 "123,456"(57px)가 들어가야 한다 */
     #option-list .option-row-grid {
-      grid-template-columns: 60px 1.1fr 40px 1.1fr 0.8fr 24px !important;
+      grid-template-columns: 60px 1.1fr 40px 1.1fr 0.4fr 26px 26px !important;
       grid-template-areas:
-        "name name  name name  name del"
-        "cur  price pax  total cost cost" !important;
+        "name name  name name  name del  ins"
+        "cur  price pax  total cost cost cost" !important;
     }
     #option-list .option-row-grid > :nth-child(1) { grid-area: name; }
     #option-list .option-row-grid > :nth-child(2) { grid-area: cur; }
@@ -875,6 +881,7 @@
     #option-list .option-row-grid > :nth-child(5) { grid-area: total; }
     #option-list .option-row-grid > :nth-child(6) { grid-area: cost; }
     #option-list .option-row-grid > :nth-child(7) { grid-area: del; }
+    #option-list .option-row-grid > :nth-child(8) { grid-area: ins; }
 
     /* 기가팁: [구분][내용            ][✕] / [통화][판매가][인원][합계] */
     #gigatip-list .option-row-grid {
@@ -3416,8 +3423,15 @@ function renderOptions() {
     div.appendChild(inPrice);
     div.appendChild(inPax);
     div.appendChild(inTotal);
+    // 바로 아래에 새 줄 끼워넣기
+    const btnIns = document.createElement('button');
+    btnIns.className='btn-delete btn-insert-row'; btnIns.textContent='＋';
+    btnIns.title='아래에 줄 추가';
+    btnIns.addEventListener('click', ()=>{ insertOptionAfter(row); });
+
     div.appendChild(inCost);
     div.appendChild(btnDel);
+    div.appendChild(btnIns);
     list.appendChild(div);
   });
   calcOptionTotal();
@@ -3442,7 +3456,18 @@ function calcOptionRow(id){
   r.total=(parseFloat(r.price)||0)*(parseFloat(r.pax)||0);
   r.profit=r.total-(parseFloat(r.cost)||0);
 }
-function addOptionRow(){state.options.push({id:uid(),name:'',currency:'THB',price:'',pax:'',total:'',cost:'',profitTHB:0});renderOptions();scheduleSave();}
+function newOptionRow(){return {id:uid(),name:'',currency:'THB',price:'',pax:'',total:'',cost:'',profitTHB:0};}
+function addOptionRow(){state.options.push(newOptionRow());renderOptions();scheduleSave();}
+// 누른 줄 바로 아래에 빈 줄을 넣고 옵션명 칸으로 이동
+function insertOptionAfter(row){
+  const idx = state.options.indexOf(row);
+  if (idx < 0) return;
+  state.options.splice(idx+1,0,newOptionRow());
+  renderOptions();
+  scheduleSave();
+  const el = document.getElementById('option-list').children[idx+1];
+  if (el) el.querySelector('input').focus();
+}
 // 쇼핑과 같은 이유로 위치 기준 삭제 — 한 줄만 지운다
 function deleteOption(rowOrId){
   const idx = (typeof rowOrId === 'object') ? state.options.indexOf(rowOrId) : state.options.findIndex(r=>r.id===rowOrId);
@@ -5245,7 +5270,7 @@ async function pushGuideDailyBackup(key, serverVal){
 /* ── 버전 게이트: 오래 열어둔 구버전 탭이 최신 데이터를 통째로 덮어쓰는 것을 원천 차단 ──
    배포할 때마다 G_APP_VERSION을 올린다. 최신 탭이 서버에 자기 버전을 기록하고,
    그보다 낮은 탭은 저장 직전에 막혀 새로고침을 강제받는다. 유실의 근본 원인 차단. */
-const G_APP_VERSION = 26;   // 배포마다 +1 (구버전 탭 저장차단). v26: 쇼핑샵 — 로얄잼 추가, 타이코는 범룽디로 통합(새 정산서에서 숨김, 기존 내역 유지) / v25: 제출본은 바뀐 경우에만 다시 받음(전송량 절감) / v24: 통장관리 버튼을 이름 왼쪽으로 / v23: 어드민 비밀번호를 자료에 저장하지 않음 / v22: 통장관리 이동섭·조수영만 / v21: 🏦 통장관리(Admin) — 은행 내역 가져오기·샵 지정·샵별 대사(guide_bank_v1) / v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
+const G_APP_VERSION = 27;   // 배포마다 +1 (구버전 탭 저장차단). v27: 옵션 줄 끝 ＋ — 바로 아래 줄 추가 / v26: 쇼핑샵 — 로얄잼 추가, 타이코는 범룽디로 통합(새 정산서에서 숨김, 기존 내역 유지) / v25: 제출본은 바뀐 경우에만 다시 받음(전송량 절감) / v24: 통장관리 버튼을 이름 왼쪽으로 / v23: 어드민 비밀번호를 자료에 저장하지 않음 / v22: 통장관리 이동섭·조수영만 / v21: 🏦 통장관리(Admin) — 은행 내역 가져오기·샵 지정·샵별 대사(guide_bank_v1) / v20: 「정산」 정산비율 자동 50% 없앰 — 입력한 값만 적용(0%도 됨) / v19: 로그인 직후 작성본을 다 불러오기 전엔 저장 금지(빈 양식이 서버 작성본 덮던 것, 261127-06) + 불러오기 실패 시 저장 차단 + 로그인 때 작성본 백업 + 열람 중엔 작성본 서버저장 안 함 / v18: 1회용 계정 제출 후 잠김 표시를 서버에 다 넣고 로그아웃 + 앞사람 작성본(쇼핑 등) 남던 것 버림 / v17: 1회용(프리가이드) 계정 — 제출하면 로그인 잠김·정산수첩 제외 / v16: 로그인 직후 늦은 초기화가 열람 화면을 빈 양식으로 바꾸던 것 + 빈 양식 수정저장 차단 / v15: 환율을 바꾸면 달러·원화 TC정산금도 바로 바트 재환산(환율을 나중에 넣으면 TC 정산금이 0으로 남던 것) / v14: 제출 단추 연타 시 두 건 제출되던 것 막음(_submitting) / v13: 환율 자동 = SuperRich 실제 매입가(/api/superrich, 100$·5만원권) / v12: 일차 사이 끼워넣기(insertDayBefore) / v7: 정산서 fields 유실방지 / v8: 저장안한 수정 감지(지상비·정산방법·환율) + 완료·전송·열람 시 서버최신본 기준 / v9: 서버저장 실패를 성공으로 알리던 문제(=한 번에 저장 안 됨) 수정 + 자동 재시도 / v10: 차터 배분(guideShares) — 가이드 2명 이상 팀의 정산금을 나눠 각자 수첩에 누적 / v11: 프리랜서는 배분엔 들어가되 수첩엔 안 올림(현금 즉시정산)
 const G_VERSION_KEY = 'guide_app_version';
 async function _gVersionSync(){
   try{
