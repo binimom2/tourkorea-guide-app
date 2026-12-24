@@ -9,7 +9,7 @@
 *{box-sizing:border-box;margin:0;padding:0;}
 body{font:15px/1.5 'Malgun Gothic',sans-serif;background:#f4f6f9;color:#1f2d44;word-break:keep-all;}
 header{background:#1a6b8a;color:#fff;padding:14px 24px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;}
-h1{font-size:20px;}
+h1{font-size:20px;}h1 small{font-size:13px;font-weight:400;}
 header p{font-size:14px;}
 main{padding:20px 24px;display:grid;gap:16px;}
 .drop{display:block;position:relative;border:2px dashed #1a6b8a;border-radius:10px;background:#fff;padding:26px;text-align:center;cursor:pointer;font-size:17px;font-weight:700;color:#1a6b8a;}
@@ -48,9 +48,9 @@ dialog::backdrop{background:rgba(15,25,40,.8);}
 </style>
 </head>
 <body>
-<header><h1>여권 APIS 정리</h1><p>여권 사진은 이 PC 안에서만 읽고, 어디에도 보내거나 저장하지 않습니다.</p></header>
+<header><h1>여권 APIS 정리 <small id="ver"></small></h1><p>여권 사진은 이 PC 안에서만 읽고, 어디에도 보내거나 저장하지 않습니다.</p></header>
 <main>
-  <label class="drop" id="drop">여권 사본 올리기<small>사진(JPG·PNG)이나 PDF를 여러 개 한꺼번에 끌어다 놓아도 됩니다</small>
+  <label class="drop" id="drop">여권 사본 올리기<small>사진(JPG·PNG)이나 PDF를 여러 개 한꺼번에 끌어다 놓거나, 화면을 캡처해서 Ctrl+V로 붙여 넣어도 됩니다</small>
     <input type="file" id="file" multiple accept="image/*,.pdf"></label>
   <div id="busy" role="status"></div>
   <div class="work" id="work" hidden>

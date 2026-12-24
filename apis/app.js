@@ -1,6 +1,8 @@
 // 여권 사본 → 글자 읽기(브라우저 안) → 표. 사진과 결과는 이 탭의 메모리에만 있다.
 (() => {
+  const VERSION = '3';   // 고칠 때마다 올린다. 옛 페이지가 열려 있는지 눈으로 확인하려고 제목 옆에 보인다
   const $ = id => document.getElementById(id);
+  $('ver').textContent = VERSION + '판';
   const COLS = [['family', '성'], ['first', '이름'], ['passport', '여권번호'], ['birth', '생년월일'], ['sex', '성별'], ['issue', '발급일'], ['expiry', '만료일']];
   // 입국카드_기본양식.xlsx 의 B~H 칸 순서. 직업은 여권에 없어 비워 두고, 국적은 표에는 없지만 양식에 필요해 넣는다
   const FORM = ['first', 'family', 'passport', 'nation', 'birth', null, 'sex'], FORM_ROWS = 30;
@@ -220,7 +222,7 @@
     queue.push(...files);
     if (running) return;
     running = true;
-    const bad = [];
+    const bad = [], miss = [];
     let done = 0;
     while (queue.length) {
       const file = queue.shift();
@@ -230,7 +232,7 @@
         await getWorkers();
         for await (const p of pages(file)) {
           say(at());
-          for (const r of await readPage(p.img)) { rows.push({ ...r, name: p.name }); draw(); }
+          for (const r of await readPage(p.img)) { rows.push({ ...r, name: p.name }); draw(); if (!r.f.passport) miss.push(p.name); }
         }
       } catch (e) {
         console.error(e);
@@ -240,6 +242,7 @@
       done++;
     }
     running = false;
+    if (miss.length) bad.push(`여권을 찾지 못함: ${miss.join(', ')} — 여권 면만 잘라 캡처해서 Ctrl+V로 붙여 넣어 보세요.`);
     say(bad.length ? bad.join(' · ') : '다 읽었습니다. 색칠된 칸은 여권을 보고 확인해 주세요.');
   }
 
@@ -247,6 +250,14 @@
   addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('on'); });
   addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('on'); });
   addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('on'); add([...e.dataTransfer.files]); });
+  // 화면 캡처(Win+Shift+S)를 바로 붙여 넣기. 칸에 글자를 붙여 넣는 것은 그대로 둔다
+  let shots = 0;
+  addEventListener('paste', e => {
+    const f = [...(e.clipboardData?.files || [])].filter(x => /^image\//.test(x.type) || /\.pdf$/i.test(x.name));
+    if (!f.length || e.clipboardData.types.includes('text/plain')) return;
+    e.preventDefault();
+    add(f.map(x => /^image\.\w+$/.test(x.name) ? new File([x], `캡처 ${++shots}`, { type: x.type }) : x));
+  });
   addEventListener('beforeunload', e => { if (rows.length) e.preventDefault(); });
 
   const table = () => [['번호', ...COLS.map(c => c[1])], ...rows.map((r, i) => [i + 1, ...COLS.map(([k]) => r.f[k] || '')])];
