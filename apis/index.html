@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>여권 APIS 정리</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font:15px/1.5 'Malgun Gothic',sans-serif;background:#f4f6f9;color:#1f2d44;word-break:keep-all;}
+header{background:#1a6b8a;color:#fff;padding:14px 24px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;}
+h1{font-size:20px;}
+header p{font-size:14px;}
+main{padding:20px 24px;display:grid;gap:16px;}
+.drop{display:block;position:relative;border:2px dashed #1a6b8a;border-radius:10px;background:#fff;padding:26px;text-align:center;cursor:pointer;font-size:17px;font-weight:700;color:#1a6b8a;}
+.drop small{display:block;font-size:14px;font-weight:400;color:#52607a;}
+.drop.on{background:#e3f1f6;}
+.drop input{position:absolute;opacity:0;width:1px;height:1px;}
+.drop:focus-within,button:focus-visible,input:focus-visible{outline:3px solid #f59e0b;outline-offset:1px;}
+#busy{font-weight:700;color:#1a5670;min-height:23px;}
+.work{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,34%);gap:20px;align-items:start;}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
+.bar b{margin-right:auto;}
+button{font:700 14px 'Malgun Gothic',sans-serif;padding:8px 16px;border-radius:8px;border:1px solid #1a6b8a;background:#fff;color:#1a6b8a;cursor:pointer;}
+button.main{background:#1a6b8a;color:#fff;}
+button.del{border:0;background:none;color:#7a5560;padding:6px 8px;font-weight:400;}
+.scroll{overflow-x:auto;background:#fff;border:1px solid #d5dce6;border-radius:10px;}
+table{border-collapse:collapse;width:100%;min-width:780px;}
+th{font-size:13px;text-align:left;padding:9px 8px;background:#e9eef3;white-space:nowrap;}
+td{border-top:1px solid #e3e8ef;padding:4px;}
+td:first-child,th:first-child{text-align:center;width:40px;}
+tr.sel td{background:#e3f1f6;}
+td input{width:100%;font:15px 'Malgun Gothic',sans-serif;color:inherit;padding:7px 8px;border:1px solid transparent;border-radius:6px;background:transparent;font-variant-numeric:tabular-nums;}
+td input:hover{border-color:#b9c5d4;}
+td input.chk{background:#fff0c2;border-color:#e0b94a;}
+td input.no{background:#fde4e1;border-color:#dc8a80;}
+.key{font-size:14px;margin-top:10px;display:flex;gap:18px;flex-wrap:wrap;}
+.key i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px;}
+.view{position:sticky;top:16px;}
+.view img{width:100%;border-radius:10px;border:1px solid #d5dce6;background:#fff;cursor:zoom-in;display:block;}
+.view p{font-size:14px;margin-bottom:6px;overflow-wrap:anywhere;}
+dialog{border:0;padding:0;margin:auto;max-width:96vw;max-height:96vh;background:none;}
+dialog img{max-width:96vw;max-height:96vh;display:block;cursor:zoom-out;}
+dialog::backdrop{background:rgba(15,25,40,.8);}
+[hidden]{display:none!important;}
+@media(max-width:1000px){.work{grid-template-columns:minmax(0,1fr);}.view{order:-1;position:static;}main{padding:14px;}}
+</style>
+</head>
+<body>
+<header><h1>여권 APIS 정리</h1><p>여권 사진은 이 PC 안에서만 읽고, 어디에도 보내거나 저장하지 않습니다.</p></header>
+<main>
+  <label class="drop" id="drop">여권 사본 올리기<small>사진(JPG·PNG)이나 PDF를 여러 개 한꺼번에 끌어다 놓아도 됩니다</small>
+    <input type="file" id="file" multiple accept="image/*,.pdf"></label>
+  <div id="busy" role="status"></div>
+  <div class="work" id="work" hidden>
+    <section>
+      <div class="bar"><b id="count"></b><button id="clear">모두 지우기</button><button id="copy">표 복사</button><button id="save" class="main">엑셀 저장</button></div>
+      <div class="scroll"><table>
+        <thead><tr><th>번호</th><th>성</th><th>이름</th><th>생년월일</th><th>여권번호</th><th>발급일</th><th>만료일</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <div class="key"><span><i style="background:#ffe08a"></i>여권과 맞는지 확인</span><span><i style="background:#f3b3ab"></i>못 읽음, 직접 입력</span></div>
+    </section>
+    <aside class="view"><p id="vname"></p><img id="vimg" alt="선택한 여권 사본"></aside>
+  </div>
+</main>
+<dialog id="big"><img id="bigimg" alt="여권 사본 크게 보기"></dialog>
+<script src="mrz.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
