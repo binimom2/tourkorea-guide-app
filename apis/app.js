@@ -1,9 +1,8 @@
 // 여권 사본 → 글자 읽기(브라우저 안) → 표. 사진과 결과는 이 탭의 메모리에만 있다.
 (() => {
   const $ = id => document.getElementById(id);
-  const COLS = [['family', '성'], ['first', '이름'], ['birth', '생년월일'], ['passport', '여권번호'], ['issue', '발급일'], ['expiry', '만료일']];
-  const EXTRA = [['nation', '국적'], ['sex', '성별']], ALL = [...COLS, ...EXTRA];   // 입국카드용 복사에만 쓴다
-  // 입국카드_기본양식.xlsx 의 B~H 칸 순서. 직업은 여권에 없어 비워 둔다
+  const COLS = [['family', '성'], ['first', '이름'], ['passport', '여권번호'], ['birth', '생년월일'], ['sex', '성별'], ['issue', '발급일'], ['expiry', '만료일']];
+  // 입국카드_기본양식.xlsx 의 B~H 칸 순서. 직업은 여권에 없어 비워 두고, 국적은 표에는 없지만 양식에 필요해 넣는다
   const FORM = ['first', 'family', 'passport', 'nation', 'birth', null, 'sex'], FORM_ROWS = 30;
   const DATE = ['birth', 'issue', 'expiry'];
   const CDN = 'https://cdn.jsdelivr.net/npm/';
@@ -34,20 +33,8 @@
   })().catch(e => { workers = null; throw e; });
 
   function canvas(w, h) { const c = document.createElement('canvas'); c.width = Math.round(w); c.height = Math.round(h); return c; }
-  // 긴 글줄(아래 두 줄 후보)의 기울기. 0.4도 미만이거나 글줄이 없으면 0
-  function tiltOf(lines) {
-    const a = lines.filter(l => MRZ.tidy(l.text).length >= 28 && l.baseline.x1 - l.baseline.x0 > 300)
-      .map(({ baseline: b }) => Math.atan2(b.y1 - b.y0, b.x1 - b.x0) * 180 / Math.PI).sort((x, y) => x - y);
-    const t = a.length ? a[a.length >> 1] : 0;
-    return Math.abs(t) >= .4 && Math.abs(t) < 20 ? t : 0;
-  }
-  // 바로 세우려면 시계 방향으로 몇 도 돌려야 하나
-  function quarter(lines, h) {
-    if (!h || h.l1 < 0) return 0;
-    const a = lines[h.l1].bbox, b = lines[h.l2].bbox;
-    if (b.x1 - b.x0 > b.y1 - b.y0) return b.y0 + b.y1 < a.y0 + a.y1 ? 180 : 0;
-    return b.x0 + b.x1 < a.x0 + a.x1 ? 270 : 90;
-  }
+  const mid = a => [...a].sort((x, y) => x - y)[a.length >> 1];
+  const slope = ({ baseline: b }) => Math.atan2(b.y1 - b.y0, b.x1 - b.x0) * 180 / Math.PI;
   function turn(img, deg, long) {
     const k = Math.min(long / Math.max(img.width, img.height), 3), r = deg * Math.PI / 180, s = Math.abs(Math.sin(r)), o = Math.abs(Math.cos(r));
     const w = img.width * k, h = img.height * k, c = canvas(w * o + h * s, w * s + h * o), g = c.getContext('2d');
@@ -64,6 +51,15 @@
     g.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
     return c;
   }
+  // 그림자·검은 여백이 섞여도 글자가 묻히지 않게, 주변 밝기로 나눠 바탕을 고르게 편다. size: 글자 높이쯤
+  function flat(c, size) {
+    const w = c.width, h = c.height, s = canvas(Math.max(2, w / size), Math.max(2, h / size)), b = canvas(w, h), g = c.getContext('2d'), bg = b.getContext('2d');
+    for (const [to, from] of [[s, c], [b, s]]) { const x = to.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(from, 0, 0, to.width, to.height); }
+    const im = g.getImageData(0, 0, w, h), p = im.data, q = bg.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = ((p[i] + 4) / (q[i] + 4) - .35) / .6 * 255;
+    g.putImageData(im, 0, 0);
+    return c;
+  }
   const url = c => new Promise(r => c.toBlob(b => r(URL.createObjectURL(b)), 'image/jpeg', .88));
   async function ocr(w, c, psm) {
     if (psm) await w.setParameters({ tessedit_pageseg_mode: psm });
@@ -73,45 +69,86 @@
   // 한 장에서 여권을 모두 찾는다. 옆으로 누운 사진은 돌려 가며 찾는다
   async function readPage(img) {
     const { eng, ocrb } = await getWorkers();
-    for (let [deg, psm] of [[0, '3'], [90, '3'], [270, '3'], [180, '3'], [0, '11'], [90, '11'], [270, '11'], [180, '11']]) {
-      let page = turn(img, deg, 2400), { lines } = await ocr(eng, page, psm), txt = lines.map(l => l.text), hits = MRZ.find(txt);
-      // 누운 사진인데도 아래 두 줄만은 읽히는 때가 있다 → 두 줄의 위치로 방향을 알아내 바로 돌린다
-      const q = quarter(lines, hits[0]);
-      if (q) {
-        deg = (deg + q) % 360; page = turn(img, deg, 2400);
-        lines = (await ocr(eng, page, psm)).lines; txt = lines.map(l => l.text); hits = MRZ.find(txt);
-      }
-      // 비스듬한 사진은 아래 두 줄의 기울기만큼 바로 세워 다시 읽는다
-      const tilt = tiltOf(lines);
-      if (tilt) {
-        const page2 = turn(img, deg - tilt, 2400), l2 = (await ocr(eng, page2, psm)).lines, t2 = l2.map(l => l.text), h2 = MRZ.find(t2);
-        if (h2.length >= hits.length && h2.length) { deg -= tilt; page = page2; lines = l2; txt = t2; hits = h2; }
-      }
-      if (!hits.length) continue;
-      const out = [];
-      for (const h of hits) {
-        const b2 = lines[h.l2].bbox, b1 = h.l1 >= 0 ? lines[h.l1].bbox : { ...b2, y0: b2.y0 - (b2.y1 - b2.y0) * 2 };
-        const x0 = Math.min(b1.x0, b2.x0), x1 = Math.max(b1.x1, b2.x1), y0 = Math.min(b1.y0, b2.y0), y1 = Math.max(b1.y1, b2.y1), W = x1 - x0, lh = b2.y1 - b2.y0;
-        const box = [x0 - W * .04, y1 - W * .8, x1 + W * .04, y1 + lh], src = turn(img, deg, Math.max(img.width, img.height)), k = src.width / page.width;
-        const strip = crop(src, (x0 - W * .02) * k, (y0 - lh * .6) * k, (x1 + W * .02) * k, (y1 + lh * .6) * k, 1500, true);
-        const m = (await ocr(ocrb, strip)).lines.map(l => l.text);
-        const reads = [...m, txt[h.l2]].map(MRZ.line2).filter(Boolean).sort((a, b) => b.score - a.score);
-        const names = [...m, txt[h.l1] || ''].map(MRZ.line1).filter(Boolean);
-        const body = crop(src, box[0] * k, box[1] * k, box[2] * k, (y0 - lh * .2) * k, 1700, true), body2 = crop(body, 0, 0, body.width, body.height, 2300);
-        const texts = [(await ocr(eng, body, '3')).text, (await ocr(eng, body, '11')).text, (await ocr(eng, body2, '11')).text];
-        const r = reads[0], good = v => v && MRZ.inText(v, texts);
-        const name = names.find(n => good(n.family) && good(n.first)) || names[0] || { family: '', first: '' };
-        const iss = MRZ.issue(texts, r.birth, r.expiry);
-        const f = { family: name.family, first: name.first, birth: r.birth, passport: r.passport, issue: iss.date, expiry: r.expiry, nation: r.nation, sex: r.sex };
-        const sure = { family: good(name.family), first: good(name.first), birth: r.ok.birth, passport: r.ok.passport, issue: iss.sure, expiry: r.ok.expiry,
-          nation: names.some(n => n.nation === r.nation), sex: reads.length > 1 && reads.every(x => x.sex === r.sex) };   // 검사 숫자가 없는 칸이라 두 번 읽어 같을 때만 믿는다
-        out.push({ f, sure, img: await url(crop(src, box[0] * k, box[1] * k, box[2] * k, box[3] * k, Math.min(1600, (box[2] - box[0]) * k))) });
-      }
-      return out;
+    let best = null;
+    for (const deg of [0, 90, 270, 180]) {
+      const { lines } = await ocr(eng, turn(img, deg, LONG), '11'), out = await passports(img, deg, lines);
+      if (out.length) return out;
+      const n = lines.reduce((a, l) => a + (l.confidence > 60 ? MRZ.tidy(l.text).length : 0), 0);
+      if (!best || n > best.n) best = { n, deg, lines };
+    }
+    // 두 줄을 한 토막도 못 찾았으면 글자가 가장 잘 읽힌 방향에서 기울기를 펴고 다른 방식으로 한 번 더
+    const tilts = best.lines.filter(l => l.confidence > 60 && MRZ.tidy(l.text).length >= 8).map(slope).filter(a => Math.abs(a) < 20);
+    const deg = best.deg - (tilts.length ? mid(tilts) : 0);
+    for (const [w, psm] of best.n ? [[ocrb, '11'], [eng, '3'], [eng, '6']] : []) {
+      const out = await passports(img, deg, (await ocr(w, turn(img, deg, LONG), psm)).lines);
+      if (out.length) return out;
     }
     return [{ f: {}, sure: {}, img: await url(turn(img, 0, 1600)) }];
   }
 
+  const LONG = 2400;
+  // 읽은 글줄에서 아래 두 줄의 토막을 찾아, 그 기울기만큼 바로 세우고 그 띠만 크게 다시 읽는다
+  async function passports(img, deg, lines) {
+    const { eng, ocrb } = await getWorkers();
+    const p = lines.filter(l => MRZ.piece(l.text) && l.bbox.x1 - l.bbox.x0 > l.bbox.y1 - l.bbox.y0);
+    if (!p.length) return [];
+    const tilts = p.map(slope).filter(a => Math.abs(a) < 20), tilt = tilts.length ? mid(tilts) : 0, r = -tilt * Math.PI / 180;
+    const from = turn(img, deg, LONG), page = turn(img, deg - tilt, LONG);
+    const at = p.map(({ bbox: b }) => {   // 바로 세운 그림에서의 높이
+      const x = (b.x0 + b.x1 - from.width) / 2, y = (b.y0 + b.y1 - from.height) / 2;
+      return { y: x * Math.sin(r) + y * Math.cos(r) + page.height / 2, h: Math.max(12, b.y1 - b.y0 - (b.x1 - b.x0) * Math.abs(Math.sin(r))) };
+    }).sort((a, b) => a.y - b.y);
+    const groups = [];
+    for (const a of at) { const g = groups.at(-1); if (g && a.y - g.at(-1).y < g[0].h * 5) g.push(a); else groups.push([a]); }
+
+    const src = turn(img, deg - tilt, Math.max(LONG, img.width, img.height)), k = src.width / page.width, out = [];
+    for (const g of groups) {
+      const lh = mid(g.map(a => a.h)), top = Math.max(0, g[0].y - lh * 4), end = g.at(-1).y + lh * 4;
+      let got = null;
+      for (const [w, high] of [[ocrb, 34], [ocrb, 48], [eng, 40]]) {   // 읽는 방식·글자 크기를 바꿔 가며 검사 숫자가 다 맞을 때까지
+        const strip = flat(crop(src, 0, top * k, src.width, end * k, Math.min(3600, page.width * high / lh), true), high * 1.2), z = strip.width / page.width;
+        const ls = (await ocr(w, strip, '6')).lines, txt = ls.map(l => l.text);
+        const map = b => ({ x0: b.x0 / z, x1: b.x1 / z, y0: b.y0 / z + top, y1: b.y1 / z + top });
+        const hits = MRZ.find(txt).map(h => ({ r: MRZ.line2(txt[h.l2]), n: h.l1 >= 0 ? MRZ.line1(txt[h.l1]) : null, b2: map(ls[h.l2].bbox), b1: h.l1 >= 0 ? map(ls[h.l1].bbox) : null }));
+        got ||= hits.map(h => ({ ...h, reads: [], names: [] }));
+        if (!got.length) { got = null; continue; }
+        for (const h of hits) {
+          const t = got.find(x => Math.abs(x.b2.y0 - h.b2.y0) < lh * 2);
+          if (t) { t.reads.push(h.r); if (h.n) { t.names.push(h.n); t.b1 ||= h.b1; } }
+        }
+        if (got.every(t => t.names.length && t.reads.some(x => x.score === 3) && t.reads.length > 1)) break;
+      }
+      for (const t of got || []) out.push(await detail(src, k, t));
+    }
+    // 같은 여권이 두 번 잡히면 하나만
+    return out.filter((x, i) => out.findIndex(y => y.f.passport === x.f.passport) === i);
+  }
+
+  // 여권 한 개: 위쪽에 인쇄된 글자로 이름·여권번호를 맞춰 보고 발급일을 찾는다
+  async function detail(src, k, { b2, b1, reads, names }) {
+    const { eng } = await getWorkers();
+    b1 ||= { ...b2, y0: b2.y0 - (b2.y1 - b2.y0) * 2 };
+    const x0 = Math.min(b1.x0, b2.x0), x1 = Math.max(b1.x1, b2.x1), y0 = Math.min(b1.y0, b2.y0), y1 = Math.max(b1.y1, b2.y1), W = x1 - x0, lh = b2.y1 - b2.y0;
+    const box = [x0 - W * .04, y1 - W * .8, x1 + W * .04, y1 + lh];
+    const body = w => crop(src, box[0] * k, box[1] * k, box[2] * k, (y0 - lh * .1) * k, w, true);
+    const texts = [];
+    for (const [w, psm, f] of [[1700, '11'], [1700, '3', 1], [1900, '11', 1], [2300, '11', 1]]) texts.push((await ocr(eng, f ? flat(body(w), w / 28) : body(w), psm)).text);
+    const good = v => !!v && MRZ.inText(v, texts), seen = no => texts.some(t => MRZ.tidy(t).includes(no));
+    reads.sort((a, b) => b.score - a.score || seen(b.passport) - seen(a.passport));
+    const r = reads.find(x => x.score >= 2 && seen(x.passport)) || reads[0];
+    const pickDate = key => reads.find(x => x.ok[key]) || r;   // 날짜는 검사 숫자가 맞은 쪽
+    const birth = pickDate('birth'), expiry = pickDate('expiry');
+    const name = names.find(n => good(n.family) && good(n.first)) || names[0] || { family: '', first: '' };
+    const iss = MRZ.issue(texts, birth.birth, expiry.expiry);
+    return {
+      f: { family: name.family, first: name.first, birth: birth.birth, passport: r.passport, issue: iss.date, expiry: expiry.expiry, nation: r.nation, sex: r.sex },
+      sure: {
+        family: good(name.family), first: good(name.first), birth: birth.ok.birth, passport: r.ok.passport || seen(r.passport), issue: iss.sure, expiry: expiry.ok.expiry,
+        nation: names.some(n => n.nation === r.nation), sex: reads.length > 1 && reads.every(x => x.sex === r.sex),   // 검사 숫자가 없는 칸이라 두 번 읽어 같을 때만 믿는다
+      },
+      img: await url(crop(src, box[0] * k, box[1] * k, box[2] * k, box[3] * k, Math.min(1600, (box[2] - box[0]) * k))),
+    };
+  }
   async function* pages(file) {
     if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
       await lib('pdf');
@@ -141,7 +178,7 @@
   const paint = () => document.querySelectorAll('#rows tr').forEach((tr, i) => {
     tr.className = rows[i] === sel ? 'sel' : '';
     tr.cells[0].textContent = i + 1;
-    tr.querySelectorAll('input').forEach((el, c) => { el.className = mark(rows[i], ALL[c][0]); });
+    tr.querySelectorAll('input').forEach((el, c) => { el.className = mark(rows[i], COLS[c][0]); });
   });
   function pick(r) {
     sel = r;
@@ -151,7 +188,7 @@
   function make(r) {
       const tr = document.createElement('tr'), cell = (...n) => { const td = document.createElement('td'); td.append(...n); tr.append(td); };
       cell('');
-      for (const [k, label] of ALL) {
+      for (const [k, label] of COLS) {
         const el = Object.assign(document.createElement('input'), { value: r.f[k] || '', spellcheck: false, autocomplete: 'off' });
         el.setAttribute('aria-label', label);
         if (DATE.includes(k)) el.placeholder = '2020-01-31';
@@ -222,12 +259,13 @@
   $('form').onclick = async () => {
     try { await navigator.clipboard.writeText(rows.map(r => FORM.map(k => k ? r.f[k] || '' : '').join('\t')).join('\n')); }
     catch { say('복사하지 못했습니다. 다시 눌러 주세요.'); return; }
-    say('복사했습니다. 입국카드 기본양식의 첫 손님 「이름」 칸(B3)에 붙여 넣고 직업을 적어 주세요.' + (rows.length > FORM_ROWS ? ` 양식은 ${FORM_ROWS}명까지라 나눠서 넣어야 합니다.` : '') + left(FORM.filter(Boolean)));
+    const odd = rows.filter(r => r.f.nation !== 'KOR' || !r.sure.nation);   // 외국인이거나 국적이 확실하지 않은 손님
+    say('복사했습니다. 입국카드 기본양식의 첫 손님 「이름」 칸(B3)에 붙여 넣고 직업을 적어 주세요.' + (rows.length > FORM_ROWS ? ` 양식은 ${FORM_ROWS}명까지라 나눠서 넣어야 합니다.` : '') + (odd.length ? ` 국적 칸 확인: ${odd.map(r => `${rows.indexOf(r) + 1}번(${r.f.nation || '빈칸'})`).join(', ')}.` : '') + left(FORM.filter(k => k && k !== 'nation')));
   };
   $('save').onclick = async () => {
     try { await lib('xlsx'); } catch { say('인터넷 연결을 확인하고 다시 눌러 주세요.'); return; }
     const ws = XLSX.utils.aoa_to_sheet(table()), wb = XLSX.utils.book_new();
-    ws['!cols'] = [6, 14, 22, 13, 14, 13, 13].map(wch => ({ wch }));
+    ws['!cols'] = [6, 14, 22, 14, 13, 7, 13, 13].map(wch => ({ wch }));
     XLSX.utils.book_append_sheet(wb, ws, 'APIS');
     const d = new Date(), p = n => String(n).padStart(2, '0');
     XLSX.writeFile(wb, `APIS_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${rows.length}명.xlsx`);

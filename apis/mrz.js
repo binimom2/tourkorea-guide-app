@@ -15,7 +15,7 @@
   function fixNumber(raw, cd) {
     if (check(raw) === cd) return { no: raw, ok: true };
     const korean = /^[A-Z]\d{3}[A-Z\d]\d{4}$/;   // 한국 여권: M12345678 · M123A4567
-    const alt = c => [c, TO_DIGIT[c], TO_LETTER[c]].filter(Boolean);
+    const alt = c => [c, TO_DIGIT[c], ...({ 0: 'OQD', 1: 'IL', 7: 'T' }[c] || TO_LETTER[c] || '')].filter(Boolean);
     const hits = new Set();
     for (let i = 0; i < raw.length; i++) for (const c of alt(raw[i]).slice(1)) {
       const t = raw.slice(0, i) + c + raw.slice(i + 1);
@@ -39,7 +39,7 @@
   function line2(text) {
     const s = tidy(text);
     let best = null;
-    for (let i = 0; i + 28 <= s.length && i <= 6; i++) {
+    for (let i = 0; i + 28 <= s.length && i <= 12; i++) {
       const t = s.slice(i), sex = t[20];
       if (!/[MFX<]/.test(sex)) continue;
       const b = digits(t.slice(13, 19)), bc = digits(t[19]), e = digits(t.slice(21, 27)), ec = digits(t[27]), nc = digits(t[9]);
@@ -82,6 +82,12 @@
     return out;
   }
 
+  // 비스듬하거나 휜 사진에서는 두 줄이 토막 나서 읽힌다 → 두 줄의 일부로 보이는 토막
+  const piece = text => {
+    const s = tidy(text);
+    return s.length >= 8 && /<<|^P[A-Z<][A-Z]{3}[A-Z]{2,}<|[A-Z][A-Z0][A-Z]\d{6}|[MF]\d{7}/.test(s);
+  };
+
   const MON = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, '5EP': 9, OCT: 10, '0CT': 10, NOV: 11, N0V: 11, DEC: 12 };
   function dates(text) {
     const t = String(text).toUpperCase(), out = [];
@@ -122,5 +128,5 @@
     return texts.some(t => re.test(t.toUpperCase()));
   };
 
-  globalThis.MRZ = { check, tidy, line1, line2, find, dates, issue, inText };
+  globalThis.MRZ = { check, tidy, line1, line2, find, piece, dates, issue, inText };
 })();
