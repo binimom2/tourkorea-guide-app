@@ -2,6 +2,9 @@
 (() => {
   const $ = id => document.getElementById(id);
   const COLS = [['family', '성'], ['first', '이름'], ['birth', '생년월일'], ['passport', '여권번호'], ['issue', '발급일'], ['expiry', '만료일']];
+  const EXTRA = [['nation', '국적'], ['sex', '성별']], ALL = [...COLS, ...EXTRA];   // 입국카드용 복사에만 쓴다
+  // 입국카드_기본양식.xlsx 의 B~H 칸 순서. 직업은 여권에 없어 비워 둔다
+  const FORM = ['first', 'family', 'passport', 'nation', 'birth', null, 'sex'], FORM_ROWS = 30;
   const DATE = ['birth', 'issue', 'expiry'];
   const CDN = 'https://cdn.jsdelivr.net/npm/';
   const LIB = {
@@ -99,8 +102,9 @@
         const r = reads[0], good = v => v && MRZ.inText(v, texts);
         const name = names.find(n => good(n.family) && good(n.first)) || names[0] || { family: '', first: '' };
         const iss = MRZ.issue(texts, r.birth, r.expiry);
-        const f = { ...name, birth: r.birth, passport: r.passport, issue: iss.date, expiry: r.expiry };
-        const sure = { family: good(name.family), first: good(name.first), birth: r.ok.birth, passport: r.ok.passport, issue: iss.sure, expiry: r.ok.expiry };
+        const f = { family: name.family, first: name.first, birth: r.birth, passport: r.passport, issue: iss.date, expiry: r.expiry, nation: r.nation, sex: r.sex };
+        const sure = { family: good(name.family), first: good(name.first), birth: r.ok.birth, passport: r.ok.passport, issue: iss.sure, expiry: r.ok.expiry,
+          nation: names.some(n => n.nation === r.nation), sex: reads.length > 1 && reads.every(x => x.sex === r.sex) };   // 검사 숫자가 없는 칸이라 두 번 읽어 같을 때만 믿는다
         out.push({ f, sure, img: await url(crop(src, box[0] * k, box[1] * k, box[2] * k, box[3] * k, Math.min(1600, (box[2] - box[0]) * k))) });
       }
       return out;
@@ -132,12 +136,12 @@
   const queue = [];
   const say = t => { $('busy').textContent = t; };
 
-  const valid = (k, v) => !DATE.includes(k) || (/^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v));
+  const valid = (k, v) => k === 'nation' ? /^[A-Z]{3}$/.test(v) : k === 'sex' ? /^[MF]$/.test(v) : !DATE.includes(k) || (/^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v));
   const mark = (r, k) => !r.f[k] ? 'no' : !r.sure[k] || !valid(k, r.f[k]) || (k === 'passport' && rows.some(x => x !== r && x.f.passport === r.f.passport)) ? 'chk' : '';
   const paint = () => document.querySelectorAll('#rows tr').forEach((tr, i) => {
     tr.className = rows[i] === sel ? 'sel' : '';
     tr.cells[0].textContent = i + 1;
-    tr.querySelectorAll('input').forEach((el, c) => { el.className = mark(rows[i], COLS[c][0]); });
+    tr.querySelectorAll('input').forEach((el, c) => { el.className = mark(rows[i], ALL[c][0]); });
   });
   function pick(r) {
     sel = r;
@@ -147,7 +151,7 @@
   function make(r) {
       const tr = document.createElement('tr'), cell = (...n) => { const td = document.createElement('td'); td.append(...n); tr.append(td); };
       cell('');
-      for (const [k, label] of COLS) {
+      for (const [k, label] of ALL) {
         const el = Object.assign(document.createElement('input'), { value: r.f[k] || '', spellcheck: false, autocomplete: 'off' });
         el.setAttribute('aria-label', label);
         if (DATE.includes(k)) el.placeholder = '2020-01-31';
@@ -210,10 +214,15 @@
 
   const table = () => [['번호', ...COLS.map(c => c[1])], ...rows.map((r, i) => [i + 1, ...COLS.map(([k]) => r.f[k] || '')])];
   // 못 읽었거나 확인할 칸이 남은 채로 넘기지 않게 알린다
-  const left = () => { const n = rows.reduce((a, r) => a + COLS.filter(([k]) => mark(r, k)).length, 0); return n ? ` 확인할 칸이 ${n}개 남아 있습니다.` : ''; };
+  const left = (keys = COLS.map(c => c[0])) => { const n = rows.reduce((a, r) => a + keys.filter(k => mark(r, k)).length, 0); return n ? ` 확인할 칸이 ${n}개 남아 있습니다.` : ''; };
   $('copy').onclick = async () => {
     try { await navigator.clipboard.writeText(table().map(r => r.join('\t')).join('\n')); say('복사했습니다. 엑셀에 붙여 넣으세요.' + left()); }
     catch { say('복사하지 못했습니다. 「엑셀 저장」을 써 주세요.'); }
+  };
+  $('form').onclick = async () => {
+    try { await navigator.clipboard.writeText(rows.map(r => FORM.map(k => k ? r.f[k] || '' : '').join('\t')).join('\n')); }
+    catch { say('복사하지 못했습니다. 다시 눌러 주세요.'); return; }
+    say('복사했습니다. 입국카드 기본양식의 첫 손님 「이름」 칸(B3)에 붙여 넣고 직업을 적어 주세요.' + (rows.length > FORM_ROWS ? ` 양식은 ${FORM_ROWS}명까지라 나눠서 넣어야 합니다.` : '') + left(FORM.filter(Boolean)));
   };
   $('save').onclick = async () => {
     try { await lib('xlsx'); } catch { say('인터넷 연결을 확인하고 다시 눌러 주세요.'); return; }

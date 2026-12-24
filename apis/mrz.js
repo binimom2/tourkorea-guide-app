@@ -46,7 +46,7 @@
       if (!/^\d{6}$/.test(b) || !/^\d{6}$/.test(e)) continue;
       const n = fixNumber(t.slice(0, 9), nc);
       const r = {
-        passport: n.no.replace(/</g, ''), birth: yymmdd(b, true), expiry: yymmdd(e, false), nation: letters(t.slice(10, 13)).replace(/</g, ''), sex: /[MF]/.test(sex) ? sex : '',
+        passport: n.no.replace(/</g, ''), birth: yymmdd(b, true), expiry: yymmdd(e, false), nation: nationOf(t.slice(10, 13)), sex: /[MF]/.test(sex) ? sex : '',
         ok: { passport: n.ok, birth: check(b) === bc, expiry: check(e) === ec },
       };
       r.ok.birth &&= !!r.birth; r.ok.expiry &&= !!r.expiry;
@@ -56,6 +56,9 @@
     return best && best.score ? best : null;
   }
 
+  // 독일만 한 글자(D)로 적는다
+  const nationOf = s => letters(s).replace(/</g, '').replace(/^D$/, 'DEU');
+
   // 첫 줄: P<KOR성<<이름<<<<
   function line1(text) {
     const s = tidy(text), k = s.search(/P[A-Z0-9<][A-Z0-9<]{3}[A-Z]/);
@@ -63,7 +66,7 @@
     const [a, b] = letters(s.slice(k + 5)).split(/<<+/);
     // 빈칸 표시 「<<<<」를 KKKK·LLLL·CCCC로 잘못 읽은 꼬리는 잘라낸다
     const name = v => (v || '').replace(/[KLC<]*(KKK|LLL|CCC).*$/, '').replace(/</g, ' ').trim();
-    return name(a) ? { family: name(a), first: name(b) } : null;
+    return name(a) ? { family: name(a), first: name(b), nation: nationOf(s.slice(k + 2, k + 5)) } : null;
   }
 
   // 글줄 목록 → 여권별 { l1, l2 } (글줄 번호)
